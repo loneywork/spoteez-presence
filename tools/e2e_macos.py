@@ -161,17 +161,34 @@ def ui_pid(core):
 _resp = None
 
 
+def _responsible_fn():
+    for lib in (None, "/usr/lib/libSystem.B.dylib", "/usr/lib/system/libquarantine.dylib",
+                "/usr/lib/system/libsystem_secinit.dylib", "/usr/lib/system/libsystem_kernel.dylib"):
+        try:
+            f = ctypes.CDLL(lib).responsibility_get_pid_responsible_for_pid
+        except (OSError, AttributeError):
+            continue
+        f.argtypes, f.restype = [ctypes.c_int], ctypes.c_int
+        log(f"  responsibility_get_pid_responsible_for_pid: {lib or 'RTLD_DEFAULT'}")
+        return f
+    log("  responsibility_get_pid_responsible_for_pid нет — launchctl procinfo")
+    return False
+
+
 def responsible(pid):
     """Процесс, «ответственный» за pid (для XPC-процессов WebKit — приложение с WKWebView)."""
     global _resp
     if _resp is None:
-        try:
-            f = ctypes.CDLL("/usr/lib/libSystem.B.dylib").responsibility_get_pid_responsible_for_pid
-            f.argtypes, f.restype = [ctypes.c_int], ctypes.c_int
-            _resp = f
-        except (OSError, AttributeError):
-            _resp = False
-    return _resp(pid) if _resp else None
+        _resp = _responsible_fn()
+    if _resp:
+        return _resp(pid)
+    out = subprocess.run((["sudo", "-n"] if CI else []) + ["launchctl", "procinfo", str(pid)],
+                         capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        k, _, v = line.partition("=")
+        if k.strip() == "responsible pid" and v.strip().isdigit():
+            return int(v)
+    return None
 
 
 def webkit_of(pid):
@@ -651,8 +668,12 @@ def scenario(metrics):
 
     @step("закрытие окна: процесс окна и его WebKit завершаются, программа живёт")
     def _():
+        all_wk = [(r["pid"], Path(r["cmd"].split()[0]).name, responsible(r["pid"])) for r in ps()
+                  if "com.apple.WebKit" in r["cmd"]]
+        log(f"  все WebKit (pid, имя, responsible): {all_wk}; процесс окна {ui_pid(core.pid)}")
         wk = close_window(core.pid)
         log(f"  WebKit окна: {wk}")
+        check(wk, "WebKit processes of the window are found")
         check(core.poll() is None, "core alive")
 
     @step("повторное открытие .app (LaunchServices: reopen или второй экземпляр) показывает окно")
