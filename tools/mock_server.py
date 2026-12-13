@@ -52,8 +52,12 @@ def compress_discord(apps):
             for e in a.get("executables") or []
             if not e.get("is_launcher") and e.get("os") and e.get("name")
         ]
-        if exes:
-            games.append({"id": a["id"], "name": a["name"], "icon_hash": a.get("icon_hash"), "executables": exes})
+        steam = next((s.get("id") for s in a.get("third_party_skus") or [] if s.get("distributor") == "steam"), None)
+        if exes or steam:
+            game = {"id": a["id"], "name": a["name"], "icon_hash": a.get("icon_hash"), "executables": exes}
+            if steam:
+                game["steam"] = steam
+            games.append(game)
     return {"version": time.strftime("%Y-%m-%d"), "games": games}
 
 

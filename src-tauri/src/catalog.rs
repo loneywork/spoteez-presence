@@ -24,7 +24,11 @@ pub struct Game {
     pub name: String,
     #[serde(default)]
     pub icon_hash: Option<String>,
+    #[serde(default)]
     pub executables: Vec<Executable>,
+    /// Steam AppId из `third_party_skus` Discord.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +83,9 @@ pub struct Proc {
     pub cmd: Vec<String>,
     /// unix-время запуска, секунды
     pub start_time: u64,
+    /// Steam AppId, если платформенный модуль знает, что процесс — игра Steam (напр. реестр `RunningAppID`).
+    /// На всех ОС ещё разбирается `SteamLaunch AppId=N` в аргументах (`reaper` на Linux).
+    pub steam_app: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -107,6 +114,7 @@ pub struct Matcher {
     games: Vec<GameInfo>,
     by_basename: HashMap<Box<str>, Vec<Rule>>,
     by_exact_name: HashMap<Box<str>, Vec<Rule>>,
+    by_steam: HashMap<Box<str>, u32>,
 }
 
 fn normalize(s: &str) -> String {
@@ -124,6 +132,7 @@ impl Matcher {
             games: Vec::new(),
             by_basename: HashMap::new(),
             by_exact_name: HashMap::new(),
+            by_steam: HashMap::new(),
         };
         for game in &catalog.games {
             let idx = m.games.len() as u32;
@@ -158,6 +167,10 @@ impl Matcher {
                 }
                 used = true;
             }
+            if let Some(steam) = game.steam.as_deref().filter(|s| !s.is_empty()) {
+                m.by_steam.entry(steam.into()).or_insert(idx);
+                used = true;
+            }
             if used {
                 m.games.push(GameInfo {
                     id: game.id.clone(),
@@ -168,6 +181,7 @@ impl Matcher {
         }
         m.by_basename.shrink_to_fit();
         m.by_exact_name.shrink_to_fit();
+        m.by_steam.shrink_to_fit();
         m.games.shrink_to_fit();
         m
     }
@@ -198,6 +212,10 @@ impl Matcher {
     }
 
     fn match_process(&self, p: &Proc) -> Option<u32> {
+        let steam = p.steam_app.as_deref().or_else(|| steam_launch_app_id(&p.cmd));
+        if let Some(game) = steam.and_then(|id| self.by_steam.get(id)) {
+            return Some(*game);
+        }
         let cand = Candidates::of(p, self.platform);
         let mut cmdline: Option<String> = None;
         let mut args_ok = |rule: &Rule| match &rule.arguments {
@@ -225,6 +243,16 @@ impl Matcher {
         }
         None
     }
+}
+
+/// `…/reaper SteamLaunch AppId=730 -- …`: так Steam запускает каждую игру (нативную и через Proton).
+fn steam_launch_app_id(cmd: &[String]) -> Option<&str> {
+    let at = cmd.iter().position(|a| a == "SteamLaunch")?;
+    cmd[at + 1..]
+        .iter()
+        .take_while(|a| *a != "--")
+        .find_map(|a| a.strip_prefix("AppId="))
+        .filter(|id| !id.is_empty() && id != &"0" && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn path_matches(path: &str, name: &str) -> bool {
@@ -331,6 +359,15 @@ pub fn compress_discord(bytes: &[u8], version: String) -> Result<Catalog, serde_
         icon_hash: Option<String>,
         #[serde(default)]
         executables: Option<Vec<DExe>>,
+        #[serde(default)]
+        third_party_skus: Option<Vec<DSku>>,
+    }
+    #[derive(Deserialize)]
+    struct DSku {
+        #[serde(default)]
+        distributor: Option<String>,
+        #[serde(default)]
+        id: Option<String>,
     }
     #[derive(Deserialize)]
     struct DExe {
@@ -360,11 +397,19 @@ pub fn compress_discord(bytes: &[u8], version: String) -> Result<Catalog, serde_
                     })
                 })
                 .collect();
-            (!executables.is_empty()).then_some(Game {
+            let steam = a
+                .third_party_skus
+                .unwrap_or_default()
+                .into_iter()
+                .find(|s| s.distributor.as_deref() == Some("steam"))
+                .and_then(|s| s.id)
+                .filter(|id| !id.is_empty());
+            (!executables.is_empty() || steam.is_some()).then_some(Game {
                 id: a.id,
                 name: a.name,
                 icon_hash: a.icon_hash,
                 executables,
+                steam,
             })
         })
         .collect();
@@ -511,6 +556,7 @@ mod tests {
                     arguments: args.map(Into::into),
                 })
                 .collect(),
+            steam: None,
         }
     }
 
@@ -539,7 +585,41 @@ mod tests {
             exe: exe.map(Into::into),
             cmd: cmd.iter().map(|s| (*s).into()).collect(),
             start_time: start,
+            steam_app: None,
         }
+    }
+
+    #[test]
+    fn steam_app_id_from_reaper_and_from_platform() {
+        let mut cat = catalog();
+        cat.games.push(Game { steam: Some("1145360".into()), ..game("hades", &[]) });
+        cat.games[0].steam = Some("730".into());
+        let m = Matcher::new(&cat, Platform::Linux);
+        let reaper = proc(
+            20,
+            "reaper",
+            Some("/home/u/.local/share/Steam/ubuntu12_32/reaper"),
+            &["/home/u/.local/share/Steam/ubuntu12_32/reaper", "SteamLaunch", "AppId=1145360", "--", "/x/Hades"],
+            7,
+        );
+        assert_eq!(detect_id(&m, &[reaper]).as_deref(), Some("hades"));
+        let not_launch = proc(21, "sh", None, &["sh", "-c", "echo", "--", "SteamLaunch", "--", "AppId=730"], 8);
+        assert_eq!(detect_id(&m, &[not_launch]), None);
+        let mut from_registry = proc(22, "steam.exe", Some(r"C:\Steam\steam.exe"), &[], 9);
+        from_registry.steam_app = Some("730".into());
+        assert_eq!(detect_id(&Matcher::new(&cat, Platform::Windows), &[from_registry]).as_deref(), Some("cs2"));
+    }
+
+    #[test]
+    fn compress_keeps_steam_only_games() {
+        let raw = br#"[
+            {"id":"1","name":"Hades","icon_hash":"h","executables":[],"third_party_skus":[{"distributor":"epic","id":"x"},{"distributor":"steam","id":"1145360"}]},
+            {"id":"2","name":"Nothing","executables":[]},
+            {"id":"3","name":"Exe","executables":[{"os":"win32","name":"a.exe","is_launcher":false}]}
+        ]"#;
+        let cat = compress_discord(raw, "v".into()).unwrap();
+        let got: Vec<_> = cat.games.iter().map(|g| (g.id.as_str(), g.steam.as_deref())).collect();
+        assert_eq!(got, vec![("1", Some("1145360")), ("3", None)]);
     }
 
     fn detect_id(m: &Matcher, procs: &[Proc]) -> Option<String> {

@@ -62,6 +62,7 @@ pub(crate) fn collect(sys: &System) -> Vec<Proc> {
                 exe,
                 cmd,
                 start_time: p.start_time(),
+                steam_app: None,
             })
         })
         .collect()

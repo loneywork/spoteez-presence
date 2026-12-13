@@ -102,14 +102,15 @@
   "version": "2026-12-14",
   "games": [
     {"id": "1158877933042143272", "name": "Counter-Strike 2", "icon_hash": "558f5a26ecb3b17c3dea3d15c1df537a",
-     "executables": [{"os": "win32", "name": "win64/cs2.exe"}]},
+     "executables": [{"os": "win32", "name": "win64/cs2.exe"}], "steam": "730"},
     {"id": "...", "name": "Minecraft", "icon_hash": "...",
      "executables": [{"os": "win32", "name": ">javaw.exe", "arguments": "net.minecraft.client.main.Main"}]}
   ]
 }
 ```
 
-В каталог попадают только игры с исполняемыми файлами; записи с `is_launcher: true` выброшены.
+В каталог попадают игры с исполняемыми файлами или Steam AppId (`steam`, из `third_party_skus` Discord; у ~10 тыс.
+игр есть только он); записи с `is_launcher: true` выброшены.
 Иконка: `https://cdn.discordapp.com/app-icons/{id}/{icon_hash}.png?size=64`.
 
 ## 4. Как программа узнаёт игру
@@ -119,7 +120,15 @@
 
 - `name` начинается с `>` — точное совпадение имени процесса с остатком строки;
 - иначе — путь процесса равен `name` или заканчивается на `/` + `name`;
-- если у записи есть `arguments` — они должны входить в командную строку процесса.
+- если у записи есть `arguments` — они должны входить в командную строку процесса (подстрока строки,
+  склеенной пробелами);
+- имя процесса — имя файла из пути исполняемого файла (на Linux `comm` обрезан до 15 символов);
+- macOS: записи `darwin` указывают на бандл (`hearthstone.app`), сравнивается и путь бандла
+  `…/Hearthstone.app` из пути процесса;
+- Steam: процесс, для которого известен Steam AppId, сопоставляется с игрой по полю `steam`, раньше
+  правил по путям. AppId берётся из `SteamLaunch AppId=N` в аргументах (так Steam запускает игры через
+  `reaper` на Linux, в том числе Proton) или из платформенного источника (Windows: реестр
+  `HKCU\Software\Valve\Steam\RunningAppID`; macOS/Linux: `RunningAppID` в `registry.vdf` Steam).
 
 Платформы: Windows — записи `win32`; macOS — `darwin`; Linux — `linux` и `win32`
 (игры через Wine/Proton: путь `.exe` ищется в аргументах процесса). Если подошло несколько игр —
