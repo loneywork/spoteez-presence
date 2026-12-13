@@ -70,6 +70,13 @@ def wait(cond, timeout, msg, every=0.5):
     raise Fail(f"timeout {timeout}s: {msg}")
 
 
+def wait_soft(cond, timeout, every=0.5):
+    try:
+        return wait(cond, timeout, "", every)
+    except Fail:
+        return None
+
+
 def step(name, fn, *a):
     t = time.time()
     log(f"▶ {name}")
@@ -261,10 +268,21 @@ class Host:
 
 # ---- окна Win32 -------------------------------------------------------------------------------
 
+def user32():
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32")
+    u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    u32.IsWindowVisible.argtypes = [wintypes.HWND]
+    u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    u32.GetForegroundWindow.restype = wintypes.HWND
+    return u32
+
+
 def windows_of(pid):
     """Видимые окна верхнего уровня процесса: [(hwnd, title)]."""
     from ctypes import wintypes
-    u32 = ctypes.WinDLL("user32")
+    u32 = user32()
     found = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -283,15 +301,14 @@ def windows_of(pid):
 
 def foreground_pid():
     from ctypes import wintypes
-    u32 = ctypes.WinDLL("user32")
-    u32.GetForegroundWindow.restype = wintypes.HWND
+    u32 = user32()
     pid = wintypes.DWORD()
     u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), ctypes.byref(pid))
     return pid.value
 
 
 def close_window(hwnd):
-    ctypes.WinDLL("user32").PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+    user32().PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
 
 
 # ---- CDP (WebView2) ----------------------------------------------------------------------------
@@ -430,7 +447,9 @@ class E2E:
         self.page.click("btn-pair")
         wait(lambda: self.page.screen() == "pairing", 10, "pairing screen")
         wait(lambda: self.page.screen() == "paired", 20, "paired screen after mock approval")
-        wait(self.token, 5, "token saved in config.json")
+        if not wait_soft(self.token, 5):
+            real = Path(os.environ.get("APPDATA", "")) / APP_ID / "config.json"
+            raise Fail(f"no token in {self.config}; in real %APPDATA%: {real.exists()}")
         devs = self.mock.mock.devices
         check(any(d["os"] == "windows" for d in devs.values()), f"device os: {devs}")
         name = self.page.eval("document.getElementById('user-name').textContent")
@@ -517,10 +536,16 @@ class E2E:
 
         def loaded():
             txt = self.log_file.read_bytes()[mark:].decode("utf-8", "replace")
-            if "discord:" in txt and "catalog:" in txt and "updated" not in txt:
-                raise Fail("Discord catalog unavailable: " + txt[-400:])
-            return "catalog: updated" in txt
-        wait(loaded, 180, "Discord catalog downloaded", every=2)
+            if "catalog: updated" in txt:
+                return "ok"
+            if "; discord:" in txt:
+                return txt[txt.index("; discord:"):][:300]
+            return None
+        got = wait(loaded, 180, "Discord catalog downloaded", every=2)
+        if got != "ok":
+            metrics["background_discord_catalog"] = f"skipped, discord.com unavailable: {got}"
+            log(f"  ! skipped: {got}")
+            return
         p, t = self.launch_game(r"Counter-Strike Global Offensive/game/bin/win64/cs2.exe")
         self.mock.wait_game(CS2, t)
         self.host.kill(p)
@@ -602,6 +627,8 @@ def main():
     ap.add_argument("--settle", type=float, default=20, help="секунд до замера памяти")
     ap.add_argument("--artifacts", help="каталог для core.log и e2e.json")
     args = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(0 if E2E(args).run() else 1)
 
 
