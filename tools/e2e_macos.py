@@ -272,79 +272,224 @@ def config():
     return json.loads(p.read_text()) if p.exists() else {}
 
 
-# --- Accessibility (System Events через JXA) ----------------------------------------------
+# --- Accessibility: AX API по pid (ctypes) ------------------------------------------------
+# System Events адресует процессы по имени, а у ядра и процесса окна оно одно и то же.
 
-JXA = r"""
+class AX:
+    def __init__(self):
+        c = ctypes
+        self.AS = AS = c.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        self.CF = CF = c.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        AS.AXUIElementCreateApplication.restype = c.c_void_p
+        AS.AXUIElementCreateApplication.argtypes = [c.c_int]
+        AS.AXUIElementCopyAttributeValue.restype = c.c_int32
+        AS.AXUIElementCopyAttributeValue.argtypes = [c.c_void_p, c.c_void_p, c.POINTER(c.c_void_p)]
+        AS.AXUIElementPerformAction.restype = c.c_int32
+        AS.AXUIElementPerformAction.argtypes = [c.c_void_p, c.c_void_p]
+        AS.AXUIElementSetMessagingTimeout.argtypes = [c.c_void_p, c.c_float]
+        AS.AXValueGetType.restype = c.c_uint32
+        AS.AXValueGetType.argtypes = [c.c_void_p]
+        AS.AXValueGetValue.restype = c.c_bool
+        AS.AXValueGetValue.argtypes = [c.c_void_p, c.c_uint32, c.c_void_p]
+        for f in (AS.AXUIElementGetTypeID, AS.AXValueGetTypeID, CF.CFStringGetTypeID, CF.CFArrayGetTypeID,
+                  CF.CFNumberGetTypeID, CF.CFBooleanGetTypeID):
+            f.restype = c.c_ulong
+        CF.CFGetTypeID.restype = c.c_ulong
+        CF.CFGetTypeID.argtypes = [c.c_void_p]
+        CF.CFStringCreateWithCString.restype = c.c_void_p
+        CF.CFStringCreateWithCString.argtypes = [c.c_void_p, c.c_char_p, c.c_uint32]
+        CF.CFStringGetLength.restype = c.c_long
+        CF.CFStringGetLength.argtypes = [c.c_void_p]
+        CF.CFStringGetCString.restype = c.c_bool
+        CF.CFStringGetCString.argtypes = [c.c_void_p, c.c_char_p, c.c_long, c.c_uint32]
+        CF.CFArrayGetCount.restype = c.c_long
+        CF.CFArrayGetCount.argtypes = [c.c_void_p]
+        CF.CFArrayGetValueAtIndex.restype = c.c_void_p
+        CF.CFArrayGetValueAtIndex.argtypes = [c.c_void_p, c.c_long]
+        CF.CFNumberGetValue.restype = c.c_bool
+        CF.CFNumberGetValue.argtypes = [c.c_void_p, c.c_int, c.c_void_p]
+        CF.CFBooleanGetValue.restype = c.c_bool
+        CF.CFBooleanGetValue.argtypes = [c.c_void_p]
+        self.T = {"el": AS.AXUIElementGetTypeID(), "val": AS.AXValueGetTypeID(), "str": CF.CFStringGetTypeID(),
+                  "arr": CF.CFArrayGetTypeID(), "num": CF.CFNumberGetTypeID(), "bool": CF.CFBooleanGetTypeID()}
+        self._strs = {}
+
+    def cfstr(self, s):
+        if s not in self._strs:
+            self._strs[s] = self.CF.CFStringCreateWithCString(None, s.encode(), 0x08000100)
+        return self._strs[s]
+
+    def app(self, pid):
+        el = self.AS.AXUIElementCreateApplication(pid)
+        self.AS.AXUIElementSetMessagingTimeout(el, 5.0)
+        return el
+
+    def conv(self, v):
+        c, CF, t = ctypes, self.CF, self.CF.CFGetTypeID(v)
+        if t == self.T["str"]:
+            n = CF.CFStringGetLength(v) * 4 + 1
+            buf = c.create_string_buffer(n)
+            return buf.value.decode() if CF.CFStringGetCString(v, buf, n, 0x08000100) else ""
+        if t == self.T["bool"]:
+            return bool(CF.CFBooleanGetValue(v))
+        if t == self.T["num"]:
+            d = c.c_double()
+            CF.CFNumberGetValue(v, 13, c.byref(d))
+            return d.value
+        if t == self.T["arr"]:
+            return [self.conv(CF.CFArrayGetValueAtIndex(v, i)) for i in range(CF.CFArrayGetCount(v))]
+        if t == self.T["val"]:
+            kind = self.AS.AXValueGetType(v)
+            if kind in (1, 2):  # CGPoint, CGSize
+                pair = (c.c_double * 2)()
+                self.AS.AXValueGetValue(v, kind, pair)
+                return (pair[0], pair[1])
+            return None
+        if t == self.T["el"]:
+            return Element(self, v)
+        return None
+
+    def get(self, el, name):
+        out = ctypes.c_void_p()
+        if self.AS.AXUIElementCopyAttributeValue(el, self.cfstr(name), ctypes.byref(out)) != 0 or not out.value:
+            return None
+        return self.conv(out.value)  # без CFRelease: процесс теста короткий
+
+    def act(self, el, action="AXPress"):
+        return self.AS.AXUIElementPerformAction(el, self.cfstr(action)) == 0
+
+
+class Element:
+    def __init__(self, ax_, ref):
+        self.ax, self.ref = ax_, ref
+
+    def __getitem__(self, name):
+        return self.ax.get(self.ref, name)
+
+    def press(self, action="AXPress"):
+        return self.ax.act(self.ref, action)
+
+    def rect(self):
+        p, s = self["AXPosition"], self["AXSize"]
+        return [p[0], p[1], s[0], s[1]] if p and s else None
+
+    def text(self):
+        parts = [self[k] for k in ("AXTitle", "AXDescription", "AXValue", "AXHelp")]
+        return " | ".join(str(x) for x in parts if isinstance(x, str) and x)
+
+    def walk(self, limit=3000):
+        stack, n = [self], 0
+        while stack and n < limit:
+            e = stack.pop()
+            n += 1
+            yield e
+            kids = e["AXChildren"] or []
+            stack.extend(reversed([k for k in kids if isinstance(k, Element)]))
+
+
+_ax = None
+
+
+def axapi():
+    global _ax
+    if _ax is None:
+        _ax = AX()
+    return _ax
+
+
+def app_el(pid):
+    return Element(axapi(), axapi().app(pid))
+
+
+def first_window(pid):
+    wins = app_el(pid)["AXWindows"] or []
+    return wins[0] if wins else None
+
+
+def status_item(pid):
+    bar = app_el(pid)["AXExtrasMenuBar"]
+    items = (bar["AXChildren"] or []) if bar else []
+    return items[0] if items else None
+
+
+def status_menu(pid):
+    s = status_item(pid)
+    menus = [m for m in (s["AXChildren"] or []) if m["AXRole"] == "AXMenu"] if s else []
+    return menus[0] if menus else None
+
+
+def find(pid, label, roles):
+    w = first_window(pid)
+    if not w:
+        return None, None
+    fallback = None
+    for e in w.walk():
+        role = e["AXRole"]
+        t = e.text()
+        if role in roles and label not in t:
+            title = e["AXTitleUIElement"]  # подпись <label for=…> — отдельный элемент
+            if isinstance(title, Element):
+                t += " | " + " | ".join(x.text() for x in title.walk(50))
+        if label in t:
+            if role in roles:
+                return e, None
+            fallback = fallback or e
+    return None, fallback
+
+
+JXA_APP = r"""
 ObjC.import('AppKit');
-const se = Application('System Events');
-function proc(pid) { const p = se.processes.whose({unixId: pid}); return p.length ? p[0] : null; }
-function prop(e, k) { try { const v = e[k](); return v === null || v === undefined ? '' : String(v); } catch (x) { return ''; } }
-function win(pid) { const p = proc(pid); if (!p) return null; const w = p.windows(); return w.length ? w[0] : null; }
-function elems(pid) {
-  const w = win(pid); if (!w) return [];
-  return w.entireContents().map(e => ({e, role: prop(e, 'role'), subrole: prop(e, 'subrole'),
-    text: [prop(e, 'name'), prop(e, 'description'), prop(e, 'title'), prop(e, 'value')].filter(Boolean).join(' | ')}));
-}
-function rect(e) { const p = e.position(), s = e.size(); return [p[0], p[1], s[0], s[1]]; }
-function statusItem(pid) {
-  const p = proc(pid); if (!p) return null;
-  const bars = p.menuBars(); if (bars.length < 2) return null;
-  const items = bars[1].menuBarItems(); return items.length ? items[0] : null;
-}
-const A = JSON.parse(%s);
-let R = null;
-switch (A.op) {
-  case 'window': { const w = win(A.pid); const p = proc(A.pid);
-    R = w ? {title: prop(w, 'name'), rect: rect(w), frontmost: p.frontmost()} : null; break; }
-  case 'texts': R = elems(A.pid).map(x => x.text).filter(Boolean); break;
-  case 'controls': R = elems(A.pid).filter(x => /Button|CheckBox/.test(x.role)).map(x => x.role + ': ' + x.text); break;
-  case 'press': { const all = elems(A.pid);
-    const x = all.find(x => A.roles.includes(x.role) && x.text.includes(A.label));
-    if (!x) { const t = all.find(x => x.text.includes(A.label));
-      R = t ? {pressed: false, rect: rect(t.e), error: 'no control, text ' + t.role} : null; break; }
-    try { x.e.actions.byName('AXPress').perform(); R = {pressed: true, value: prop(x.e, 'value')}; }
-    catch (err) { R = {pressed: false, rect: rect(x.e), error: String(err)}; }
-    break; }
-  case 'value': { const x = elems(A.pid).find(x => A.roles.includes(x.role) && x.text.includes(A.label));
-    R = x ? prop(x.e, 'value') : null; break; }
-  case 'close': { const w = win(A.pid); if (!w) { R = false; break; }
-    const b = w.buttons().find(b => prop(b, 'subrole') === 'AXCloseButton');
-    if (b) { b.actions.byName('AXPress').perform(); R = true; } else R = false; break; }
-  case 'app': { const r = $.NSRunningApplication.runningApplicationWithProcessIdentifier(A.pid);
-    R = r.isNil() ? null : {policy: Number(r.activationPolicy), active: !!(r.active !== undefined ? r.active : r.isActive)};
-    break; }
-  case 'status': { const s = statusItem(A.pid);
-    R = s ? {rect: rect(s), help: prop(s, 'help'), description: prop(s, 'description'), title: prop(s, 'title')} : null; break; }
-  case 'menu': { const s = statusItem(A.pid); if (!s) break;
-    const m = s.menus(); if (!m.length) break;
-    R = m[0].menuItems().map(i => ({name: prop(i, 'name'), enabled: i.enabled()})); break; }
-  case 'menuClick': { const s = statusItem(A.pid); const m = s && s.menus();
-    if (!m || !m.length) { R = false; break; }
-    const i = m[0].menuItems().find(i => prop(i, 'name') === A.label);
-    if (i) { i.actions.byName('AXPress').perform(); R = true; } else R = false; break; }
-  case 'escape': se.keyCode(53); R = true; break;
-}
-JSON.stringify(R);
+const r = $.NSRunningApplication.runningApplicationWithProcessIdentifier(%d);
+JSON.stringify(r.isNil() ? null : {policy: Number(r.activationPolicy), active: !!r.active});
 """
 
 
-def ax(op, **kw):
-    kw["op"] = op
-    script = JXA % json.dumps(json.dumps(kw))
+def ax(op, pid, label=None, roles=()):
     try:
-        r = subprocess.run(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True, timeout=60)
-    except subprocess.TimeoutExpired:
-        log(f"  ax {op}: timeout")
-        return None
-    if r.returncode != 0:
-        log(f"  ax {op}: {r.stderr.strip()[:300]}")
-        return None
-    out = r.stdout.strip()
-    return json.loads(out) if out else None
+        if op == "app":
+            r = subprocess.run(["osascript", "-l", "JavaScript", "-e", JXA_APP % pid], capture_output=True,
+                               text=True, timeout=30)
+            return json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
+        if op == "window":
+            w = first_window(pid)
+            return {"title": w["AXTitle"], "rect": w.rect(), "frontmost": bool(app_el(pid)["AXFrontmost"])} if w else None
+        if op == "texts":
+            w = first_window(pid)
+            return [e.text() for e in w.walk() if e.text()] if w else []
+        if op == "controls":
+            w = first_window(pid)
+            return [f"{e['AXRole']}: {e.text()}" for e in w.walk() if e["AXRole"] in ("AXButton", "AXCheckBox")] if w else []
+        if op == "press":
+            e, fb = find(pid, label, roles)
+            if e:
+                return {"pressed": True} if e.press() else {"pressed": False, "rect": e.rect(), "error": "AXPress failed"}
+            return {"pressed": False, "rect": fb.rect(), "error": f"no control, text {fb['AXRole']}"} if fb else None
+        if op == "value":
+            e, _ = find(pid, label, roles)
+            v = e["AXValue"] if e else None
+            return None if v is None else str(int(v)) if isinstance(v, (int, float, bool)) else str(v)
+        if op == "close":
+            w = first_window(pid)
+            b = w["AXCloseButton"] if w else None
+            return bool(b and b.press())
+        if op == "status":
+            s = status_item(pid)
+            return {"rect": s.rect(), "help": s["AXHelp"] or "", "title": s["AXTitle"] or ""} if s else None
+        if op == "menu":
+            m = status_menu(pid)
+            items = (m["AXChildren"] or []) if m else []
+            return [{"name": i["AXTitle"] or "", "enabled": bool(i["AXEnabled"])} for i in items] or None
+        if op == "menuClick":
+            m = status_menu(pid)
+            item = next((i for i in (m["AXChildren"] or []) if i["AXTitle"] == label), None) if m else None
+            return bool(item and item.press())
+    except Exception as e:  # noqa: BLE001 — AX-запросы к закрывающемуся процессу
+        log(f"  ax {op}: {e!r}")
+    return None
 
 
 def window(pid):
-    return ax("window", pid=pid) if pid else None
+    return ax("window", pid) if pid else None
 
 
 def wait_window(core, timeout=20):
