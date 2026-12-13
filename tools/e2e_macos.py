@@ -192,7 +192,10 @@ def responsible(pid):
 
 
 def webkit_of(pid):
-    return [r for r in ps() if "com.apple.WebKit" in r["cmd"] and responsible(r["pid"]) == pid]
+    """XPC-процессы WebKit окна. Запущенная не через LaunchServices программа не «отвечает» сама за себя:
+    тогда у WebKit тот же ответственный, что и у процесса окна, и они запущены после него."""
+    owners = {pid, responsible(pid)} - {None}
+    return [r for r in ps() if "com.apple.WebKit" in r["cmd"] and r["pid"] > pid and responsible(r["pid"]) in owners]
 
 
 def footprint_mb(pid):
