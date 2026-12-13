@@ -21,6 +21,7 @@ struct Texts {
     unpaired: &'static str,
     pairing: &'static str,
     paused: &'static str,
+    subscribe: &'static str,
     open: &'static str,
     pause: &'static str,
     resume: &'static str,
@@ -35,6 +36,7 @@ fn texts(lang: Lang) -> Texts {
             unpaired: "Не подключено",
             pairing: "Ждём подтверждения в Telegram",
             paused: "Пауза",
+            subscribe: "Нужна подписка на канал",
             open: "Открыть",
             pause: "Пауза",
             resume: "Продолжить",
@@ -46,6 +48,7 @@ fn texts(lang: Lang) -> Texts {
             unpaired: "Not connected",
             pairing: "Waiting for Telegram",
             paused: "Paused",
+            subscribe: "Channel subscription required",
             open: "Open",
             pause: "Pause",
             resume: "Resume",
@@ -58,6 +61,7 @@ fn status_text(t: &Texts, s: &Snapshot) -> String {
     match s.phase {
         Phase::Unpaired => t.unpaired.into(),
         Phase::Pairing => t.pairing.into(),
+        Phase::Paired if s.subscription.is_some() => t.subscribe.into(),
         Phase::Paired if s.paused => t.paused.into(),
         Phase::Paired => match &s.game {
             Some(g) => {

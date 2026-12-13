@@ -8,7 +8,9 @@
     tools/build-linux.sh && python3 tools/e2e_linux.py [--skip-discord]
 
 Нужны: python3-gobject, at-spi2, графическая сессия (Wayland или X11), сеть для фолбэка на Discord.
-Программа использует настоящие ~/.config, ~/.cache и ~/.config/autostart; всё созданное удаляется.
+Настройки и кэш программы — в изолированных XDG_CONFIG_HOME/XDG_CACHE_HOME/XDG_DATA_HOME под /tmp/spz-e2e;
+~/.config/autostart общий (так его пишет плагин автозапуска): тест удаляет только созданные им файлы.
+Каталог мока — только Linux-записи: игры, запущенные под Wine другими тестами на этой машине, не мешают.
 """
 
 import argparse
@@ -32,11 +34,13 @@ WORK = Path("/tmp/spz-e2e")
 PORT = 8787
 API = f"http://127.0.0.1:{PORT}"
 HOME = Path.home()
-APP_DIRS = [HOME / ".config/cc.spoteez.presence", HOME / ".cache/cc.spoteez.presence",
-            HOME / ".local/share/cc.spoteez.presence"]
+XDG = {"XDG_CONFIG_HOME": WORK / "xdg/config", "XDG_CACHE_HOME": WORK / "xdg/cache",
+       "XDG_DATA_HOME": WORK / "xdg/data"}
+APP_DIRS = [d / "cc.spoteez.presence" for d in XDG.values()]
 CONFIG = APP_DIRS[0] / "config.json"
 CACHE = APP_DIRS[1]
 AUTOSTART_DIR = HOME / ".config/autostart"
+CHANNEL_URL = "https://t.me/spoteezy"
 CS2, DOTA = "1158877933042143272", "356875988589740042"
 
 procs = []  # всё, что запустил сам тест
@@ -88,6 +92,7 @@ def app_env():
         e["WAYLAND_DISPLAY"] = "wayland-0"
     e.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={rt}/bus")
     e.update(SPOTEEZ_API_URL=API, SPOTEEZ_LANG="ru", PATH=f"{WORK}/bin:{e['PATH']}")
+    e.update({k: str(v) for k, v in XDG.items()})
     return e
 
 
@@ -103,7 +108,8 @@ def start_app(*args):
 def start_mock(*extra):
     out = open(WORK / "mock.log", "a")
     p = subprocess.Popen([sys.executable, str(ROOT / "tools/mock_server.py"), "--port", str(PORT),
-                          "--interval", "10", "--approve-after", "3", *extra], stdout=out, stderr=subprocess.STDOUT)
+                          "--interval", "10", "--approve-after", "3", "--catalog-os", "linux", *extra],
+                         stdout=out, stderr=subprocess.STDOUT)
     procs.append(p)
     wait(lambda: _ping(), 5, "mock is up", 0.1)
     return p
@@ -212,6 +218,10 @@ def mock_post(path, body=None):
 
 def heartbeats():
     return mock_state()["heartbeats"]
+
+
+def rejected():
+    return mock_state()["rejected"]
 
 
 def wait_heartbeat(since, pred, timeout, msg):
@@ -414,6 +424,19 @@ def autostart_files():
     return out
 
 
+def foreign_instances():
+    """Запущенные не тестом экземпляры программы: single-instance отдал бы им наш запуск."""
+    out = []
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                if os.path.basename(os.readlink(f"/proc/{d}/exe")) == "spoteez-presence":
+                    out.append(int(d))
+            except OSError:
+                pass
+    return out
+
+
 def quit_via_tray(app):
     tray_click(app.pid, "Выход")
     app.wait(10)
@@ -437,8 +460,10 @@ def main():
     args = ap.parse_args()
 
     check(BIN.exists(), f"нет бинарника {BIN}: tools/build-linux.sh")
+    check(not _ping(), f"порт {PORT} занят — уже запущен мок или чужой e2e")
+    check(not foreign_instances(), f"уже запущена программа (pid {foreign_instances()}) — закройте её")
     for d in APP_DIRS:
-        check(not d.exists(), f"{d} уже существует — тест не трогает чужие данные")
+        shutil.rmtree(d, ignore_errors=True)
     for f in ("app.log", "mock.log", "opened.log"):
         (WORK / f).unlink(missing_ok=True)
     (WORK / "bin").mkdir(parents=True, exist_ok=True)
@@ -544,6 +569,37 @@ def main():
             wait_heartbeat(n + 1, is_game(CS2), 5, "CS2 after resume")
             wait_tray(app.pid, "Играет: Counter-Strike 2")
             wait(lambda: not checked(app.pid, "Пауза Не сообщать боту об играх"), 5, "window switch follows tray")
+        _()
+
+        @step("подписка: 403 → экран и трей, «Открыть канал», «Я подписался», повтор раз в минуту")
+        def _():
+            r0, n = len(rejected()), len(heartbeats())
+            mock_post("/_mock/config", {"require_subscription": True})
+            first = wait(lambda: rejected()[r0:], 15, "heartbeat rejected with 403")[0]
+            check(is_game(CS2)(first), f"rejected pulse carries the game: {first}")
+            wait_text(app.pid, "Подпишитесь на канал")
+            wait_text(app.pid, "@spoteezy")
+            wait_text(app.pid, "«Counter-Strike 2» запущена")
+            wait_tray(app.pid, "Нужна подписка на канал")
+            check(not mock_state()["sessions"], "session is closed on the server")
+            n_urls = len(opened_urls())
+            click(app.pid, "Открыть канал")
+            url = wait(lambda: opened_urls()[n_urls:], 5, "channel link opened")[0]
+            check(url == CHANNEL_URL, f"opened {url}")
+            r1 = len(rejected())
+            click(app.pid, "Я подписался")
+            manual = wait(lambda: rejected()[r1:], 5, "immediate retry on the button")[0]
+            wait_text(app.pid, "Подписка пока не найдена", 5)
+            auto = wait(lambda: rejected()[r1 + 1:], 75, "automatic retry")[0]
+            gap = auto["t"] - manual["t"]
+            log(f"  автоповтор через {gap:.1f} с после кнопки")
+            check(58 <= gap <= 66, f"retry gap {gap}")
+            check(len(heartbeats()) == n, "nothing accepted while not subscribed")
+            mock_post("/_mock/config", {"require_subscription": False})
+            click(app.pid, "Я подписался")
+            wait_heartbeat(n, is_game(CS2), 5, "CS2 accepted right after the button")
+            wait_tray(app.pid, "Играет: Counter-Strike 2")
+            wait_text(app.pid, "Запускать при входе в систему")
         _()
 
         @step("автозапуск: переключатель создаёт и удаляет ~/.config/autostart/*.desktop с --hidden")
@@ -656,6 +712,29 @@ def main():
             wait_heartbeat(len(heartbeats()), is_game(CS2), 25, "detects from cached catalog")
             time.sleep(1)
             check(not window_open(app.pid), "--hidden: no window")
+            quit_via_tray(app)
+        _()
+
+        @step("подписка без игры: subscribed=false из /me → проверочный пульс null → трей")
+        def _():
+            nonlocal app
+            cs2.kill()
+            cs2.wait()
+            mock_post("/_mock/config", {"require_subscription": True})
+            r0 = len(rejected())
+            app = start_app("--hidden")
+            probe = wait(lambda: rejected()[r0:], 20, "probe pulse after /me")[0]
+            check(probe["game"] is None, f"idle probe is null: {probe}")
+            wait_tray(app.pid, "Нужна подписка на канал")
+            start_app().wait(10)
+            wait(lambda: window_open(app.pid), 10, "window")
+            wait_text(app.pid, "Подпишитесь на канал")
+            mock_post("/_mock/config", {"require_subscription": False})
+            n = len(heartbeats())
+            click(app.pid, "Я подписался")
+            wait_heartbeat(n, is_null, 5, "null accepted")
+            wait_text(app.pid, "Ничего не запущено")
+            wait_tray(app.pid, "Ничего не запущено")
             quit_via_tray(app)
         _()
 

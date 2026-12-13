@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Мок сервера SpoTEEZ Presence по docs/PROTOCOL.md (только stdlib).
 
-    python3 tools/mock_server.py [--port 8787] [--approve-after 4] [--games mini|proxy|404]
+    python3 tools/mock_server.py [--port 8787] [--approve-after 4] [--games mini|proxy|404] [--require-subscription]
     SPOTEEZ_API_URL=http://127.0.0.1:8787 ./spoteez-presence
 
 Привязка подтверждается сама через --approve-after секунд (или --reject — отклоняется).
@@ -10,7 +10,12 @@
     POST /_mock/revoke            — отозвать все токены (следующий запрос получит 401)
     POST /_mock/approve?code=X    — подтвердить привязку сразу
     POST /_mock/reject?code=X     — отклонить привязку
-    POST /_mock/config            — поменять настройки на лету: {"approve_after": -1, "games": "404", ...}
+    POST /_mock/config            — поменять настройки на лету: {"approve_after": -1, "games": "404",
+                                    "require_subscription": true, "channel": null, ...}
+    POST /_mock/seed              — завести устройство с готовым токеном: {"token": "spd_…", "name": "host"}
+
+--require-subscription: пульс получает 403 subscription_required (сессия закрывается, попытка
+пишется в "rejected" в /_mock/state), /me отдаёт "subscribed": false.
 """
 
 import argparse
@@ -31,7 +36,9 @@ MINI_CATALOG = {
     "version": "mock-2026-12-14",
     "games": [
         {"id": "1158877933042143272", "name": "Counter-Strike 2", "icon_hash": "558f5a26ecb3b17c3dea3d15c1df537a",
-         "executables": [{"os": "win32", "name": "win64/cs2.exe"}, {"os": "linux", "name": "teez-cs2"}]},
+         "executables": [{"os": "win32", "name": "win64/cs2.exe"}, {"os": "linux", "name": "teez-cs2"}], "steam": "730"},
+        {"id": "1402418342127472751", "name": "Hades", "icon_hash": "88f408a5a858b71d27091722deedb256",
+         "executables": [], "steam": "1145360"},
         {"id": "356875988589740042", "name": "Dota 2", "icon_hash": "6b4b3fa4c83555d3008de69d33a60588",
          "executables": [{"os": "win32", "name": "dota2.exe"}, {"os": "linux", "name": "teez-dota2"}]},
         {"id": "1402418491272986635", "name": "Minecraft", "icon_hash": "166fbad351ecdd02d11a3b464748f66b",
@@ -69,6 +76,7 @@ class Mock:
         self.tokens = {}  # token -> device id
         self.devices = {}  # id -> dict
         self.heartbeats = []
+        self.rejected = []  # пульсы, отвергнутые из-за подписки
         self.sessions = {}  # device id -> {"game":..., "started_at":..., "last": ts}
         self.next_device = 1
         self.catalog_body = None
@@ -76,13 +84,20 @@ class Mock:
 
     def catalog(self):
         if self.catalog_body is None:
-            if self.args.games == "proxy":
+            if self.args.games == "proxy" and self.args.discord_json:
+                with open(self.args.discord_json, encoding="utf-8") as f:
+                    data = compress_discord(json.load(f))
+            elif self.args.games == "proxy":
                 log("downloading Discord catalog…")
                 req = urllib.request.Request(DISCORD, headers={"User-Agent": "spoteez-mock"})
                 with urllib.request.urlopen(req, timeout=120) as r:
                     data = compress_discord(json.load(r))
             else:
                 data = MINI_CATALOG
+            if self.args.catalog_os:
+                keep = self.args.catalog_os
+                data = {**data, "games": [{**g, "executables": [e for e in g["executables"] if e["os"] == keep]}
+                                           for g in data["games"]]}
             self.catalog_body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
             self.catalog_etag = '"%s"' % hashlib.sha1(self.catalog_body).hexdigest()[:16]
         return self.catalog_body, self.catalog_etag
@@ -152,10 +167,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             d = m.devices[dev]
             return self.reply(200, {"user": d["user"], "device": {"id": dev, "name": d["name"], "os": d["os"]},
-                                    "show_in_groups": not m.args.groups_off})
+                                    "show_in_groups": not m.args.groups_off,
+                                    "subscribed": not m.args.require_subscription})
         if url.path == "/_mock/state":
             with m.lock:
                 return self.reply(200, {"devices": m.devices, "heartbeats": m.heartbeats, "sessions": m.sessions,
+                                        "rejected": m.rejected,
                                         "pairings": {c: {k: v for k, v in p.items() if k != "secret"}
                                                      for c, p in m.pairings.items()}})
         self.reply(404, {"error": "not_found"})
@@ -220,6 +237,14 @@ class Handler(BaseHTTPRequestHandler):
             if b is None or "game" not in b:
                 return self.reply(400, {"error": "bad_request"})
             game = b.get("game")
+            if m.args.require_subscription:
+                with m.lock:
+                    m.rejected.append({"t": round(time.time(), 1), "device": dev, "game": game,
+                                       "started_at": b.get("started_at")})
+                    m.sessions.pop(dev, None)
+                log(f"heartbeat device {dev}: 403 subscription_required")
+                return self.reply(403, {"error": "subscription_required", "channel": m.args.channel,
+                                        "url": m.args.channel_url})
             with m.lock:
                 m.heartbeats.append({"t": round(time.time(), 1), "device": dev, "game": game,
                                      "started_at": b.get("started_at")})
@@ -234,6 +259,17 @@ class Handler(BaseHTTPRequestHandler):
                 m.tokens.clear()
             log("all tokens revoked")
             return self.reply(200, {"ok": True})
+        if url.path == "/_mock/seed":
+            b = self.body() or {}
+            token = b.get("token") or "spd_" + secrets.token_urlsafe(24)
+            with m.lock:
+                dev = m.next_device
+                m.next_device += 1
+                user = {"id": 1, "first_name": m.args.first_name, "username": m.args.username or None}
+                m.devices[dev] = {"name": b.get("name") or "seeded", "os": b.get("os") or "linux", "user": user}
+                m.tokens[token] = dev
+            log(f"seed: device {dev}")
+            return self.reply(200, {"token": token, "device": dev, "user": user})
         if url.path == "/_mock/config":
             b = self.body() or {}
             for k, v in b.items():
@@ -264,11 +300,18 @@ def main():
     ap.add_argument("--expires", type=int, default=600)
     ap.add_argument("--interval", type=int, default=30, help="interval в ответе на пульс")
     ap.add_argument("--games", choices=("mini", "proxy", "404"), default="mini")
+    ap.add_argument("--catalog-os", choices=("win32", "linux", "darwin"),
+                    help="оставить в каталоге только записи этой ОС (e2e не видит чужие игры под Wine)")
+    ap.add_argument("--discord-json", help="--games proxy: взять applications/detectable из файла, а не из сети")
     ap.add_argument("--first-name", default="Вася")
     ap.add_argument("--username", default="vasya")
     ap.add_argument("--groups-off", action="store_true")
+    ap.add_argument("--require-subscription", action="store_true", help="пульс → 403 subscription_required")
+    ap.add_argument("--channel", default="@spoteezy", help="channel в ответе 403 (пусто — null)")
+    ap.add_argument("--channel-url", default="https://t.me/spoteezy")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
+    args.channel = args.channel or None
     Handler.mock = Mock(args)
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     log(f"mock SpoTEEZ API on http://{args.host}:{args.port} (games={args.games})")

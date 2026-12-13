@@ -17,6 +17,45 @@ pub const SCAN_EVERY: Duration = Duration::from_secs(15);
 const CATALOG_CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 const DEFAULT_INTERVAL: u64 = 30;
 const BACKOFF_CAP_SECS: u64 = 60;
+/// Повтор пульса, пока сервер отвечает `403 subscription_required`.
+pub const SUBSCRIPTION_RETRY: Duration = Duration::from_secs(60);
+
+/// Сервер не принимает пульсы, пока пользователь не подпишется на канал (PROTOCOL.md §2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Subscription {
+    /// `@spoteezy`; если сервер не прислал имя — из ссылки `t.me/…`.
+    pub channel: Option<String>,
+    /// Только `https://` или `tg://`.
+    pub url: Option<String>,
+}
+
+impl Subscription {
+    pub fn new(channel: Option<String>, url: Option<String>) -> Self {
+        let url = url.map(|u| u.trim().to_string()).filter(|u| crate::state::allowed_link(u));
+        let channel = channel
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .or_else(|| url.as_deref().and_then(channel_from_url));
+        Subscription { channel, url }
+    }
+}
+
+/// `https://t.me/spoteezy` → `@spoteezy`; ссылки-приглашения (`+…`, `joinchat`) имени не дают.
+fn channel_from_url(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://t.me/").or_else(|| url.strip_prefix("https://telegram.me/"))?;
+    let name = rest.split(['/', '?', '#']).next()?;
+    let ok = name.len() >= 4 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && name != "joinchat";
+    ok.then(|| format!("@{name}"))
+}
+
+/// Результат кнопки «Я подписался».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Check {
+    Subscribed,
+    Required,
+    Failed,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Playing {
@@ -49,6 +88,12 @@ pub struct Planner {
     interval: Duration,
     retry_at: Option<Instant>,
     failures: u32,
+    /// Последний ответ — `403 subscription_required`: повтор раз в минуту, даже когда игры нет.
+    blocked: bool,
+    /// Отправить сейчас, мимо ожидания («Я подписался», проверка по `subscribed` из `/me`).
+    force: bool,
+    /// На паузе подписка сама не перепроверяется — только по кнопке.
+    paused: bool,
 }
 
 impl Default for Planner {
@@ -59,12 +104,21 @@ impl Default for Planner {
             interval: Duration::from_secs(DEFAULT_INTERVAL),
             retry_at: None,
             failures: 0,
+            blocked: false,
+            force: false,
+            paused: false,
         }
     }
 }
 
 impl Planner {
     fn pending(&self, want: Option<&Playing>) -> bool {
+        if self.force {
+            return true;
+        }
+        if self.blocked {
+            return !self.paused;
+        }
         !same(want, self.reported.as_ref()) || want.is_some()
     }
 
@@ -73,8 +127,14 @@ impl Planner {
         if !self.pending(want) {
             return None;
         }
+        if self.force {
+            return Some(want.cloned());
+        }
         if self.retry_at.is_some_and(|t| now < t) {
             return None;
+        }
+        if self.blocked {
+            return Some(want.cloned());
         }
         if !same(want, self.reported.as_ref()) {
             return Some(want.cloned());
@@ -88,10 +148,13 @@ impl Planner {
         if !self.pending(want) {
             return None;
         }
+        if self.force {
+            return Some(now);
+        }
         if let Some(t) = self.retry_at.filter(|t| *t > now) {
             return Some(t);
         }
-        if !same(want, self.reported.as_ref()) {
+        if self.blocked || !same(want, self.reported.as_ref()) {
             return Some(now);
         }
         Some(self.last_ok.map_or(now, |t| t + self.interval))
@@ -103,9 +166,30 @@ impl Planner {
         self.interval = Duration::from_secs(interval_secs.clamp(5, 300));
         self.retry_at = None;
         self.failures = 0;
+        self.blocked = false;
+        self.force = false;
+    }
+
+    /// `403 subscription_required`: сервер закрыл сессию, следующая попытка — через минуту.
+    pub fn on_subscription_required(&mut self, now: Instant) {
+        self.reported = None;
+        self.blocked = true;
+        self.force = false;
+        self.failures = 0;
+        self.retry_at = Some(now + SUBSCRIPTION_RETRY);
+    }
+
+    /// Повторить пульс сразу, не дожидаясь минуты или бэкоффа.
+    pub fn retry_now(&mut self) {
+        self.force = true;
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
     }
 
     pub fn on_failure(&mut self, now: Instant, retry_after: Option<u64>) {
+        self.force = false;
         self.failures += 1;
         let backoff = 5u64.saturating_mul(1 << (self.failures - 1).min(6)).min(BACKOFF_CAP_SECS);
         let secs = retry_after.map_or(backoff, |s| s.clamp(1, 600));
@@ -125,6 +209,8 @@ impl Planner {
 pub enum Cmd {
     Pause(bool),
     Catalog(Arc<Matcher>),
+    /// Повторить пульс сразу (проверка подписки); результат — в канал, если он есть.
+    Retry(Option<oneshot::Sender<Check>>),
     /// Выход из программы: один `null`, если сервер считает, что игра идёт.
     Shutdown(oneshot::Sender<()>),
 }
@@ -187,6 +273,12 @@ async fn catalog_task(app: AppHandle, tx: mpsc::UnboundedSender<Cmd>) {
     }
 }
 
+fn reply(checks: &mut Vec<oneshot::Sender<Check>>, result: Check) {
+    for c in checks.drain(..) {
+        let _ = c.send(result);
+    }
+}
+
 /// glibc не возвращает освобождённую после разбора каталога память сама.
 fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -202,14 +294,19 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut rx: mpsc::Unbo
     let mut detector: Option<Detector> = None;
     let mut matcher: Option<Arc<Matcher>> = None;
     let mut planner = Planner::default();
+    planner.set_paused(paused);
     let mut detected: Option<Playing> = None;
+    let mut subscription: Option<Subscription> = None;
+    let mut checks: Vec<oneshot::Sender<Check>> = Vec::new();
     let mut next_scan = Instant::now();
 
     loop {
         let now = Instant::now();
         if let Some(m) = matcher.as_ref().filter(|_| now >= next_scan) {
             let d = detector.get_or_insert_with(Detector::new);
+            let t = std::time::Instant::now();
             let procs = d.processes();
+            log::debug!("scan: {} processes in {:?}", procs.len(), t.elapsed());
             let found = m.detect(&procs, self_pid).map(|d| Playing {
                 id: d.game.id.clone(),
                 name: d.game.name.clone(),
@@ -234,11 +331,19 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut rx: mpsc::Unbo
                 Ok(interval) => {
                     log::info!("heartbeat ok: {:?}", send.as_ref().map(|g| &g.name));
                     planner.on_success(Instant::now(), send, interval);
+                    subscription = None;
+                    reply(&mut checks, Check::Subscribed);
                 }
                 Err(ApiError::Unauthorized) => {
                     log::warn!("heartbeat: token revoked");
                     state.forget_device(&app);
                     return;
+                }
+                Err(ApiError::SubscriptionRequired { channel, url }) => {
+                    log::warn!("heartbeat: subscription required ({channel:?})");
+                    planner.on_subscription_required(Instant::now());
+                    subscription = Some(Subscription::new(channel, url));
+                    reply(&mut checks, Check::Required);
                 }
                 Err(e) => {
                     let retry = match e {
@@ -247,11 +352,18 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut rx: mpsc::Unbo
                     };
                     log::warn!("heartbeat failed: {e}");
                     planner.on_failure(Instant::now(), retry);
+                    reply(&mut checks, Check::Failed);
                 }
             }
         }
 
-        state.set_presence(&app, detected.clone(), planner.failing(want.as_ref()), matcher.is_some());
+        state.set_presence(
+            &app,
+            detected.clone(),
+            planner.failing(want.as_ref()),
+            matcher.is_some(),
+            subscription.clone(),
+        );
 
         let now = Instant::now();
         let mut wake = if matcher.is_some() { next_scan } else { now + Duration::from_secs(3600) };
@@ -262,7 +374,14 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut rx: mpsc::Unbo
             _ = sleep_until(wake) => {}
             cmd = rx.recv() => match cmd {
                 None => return,
-                Some(Cmd::Pause(p)) => paused = p,
+                Some(Cmd::Pause(p)) => {
+                    paused = p;
+                    planner.set_paused(p);
+                }
+                Some(Cmd::Retry(done)) => {
+                    planner.retry_now();
+                    checks.extend(done);
+                }
                 Some(Cmd::Catalog(m)) => {
                     matcher = Some(m);
                     next_scan = Instant::now();
@@ -401,5 +520,93 @@ mod tests {
         assert!(!p.failing(None));
         assert_eq!(p.next_due(t0, None), None);
         assert_eq!(p.decide(t0 + secs(100), None), None);
+    }
+
+    #[test]
+    fn subscription_required_retries_every_minute_even_when_idle() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        let cs = g("cs", 100);
+        p.on_success(t0, Some(cs.clone()), 30);
+        p.on_subscription_required(t0 + secs(30));
+        assert!(p.blocked);
+        assert_eq!(p.reported(), None, "server closed the session");
+        assert!(!p.failing(Some(&cs)), "not a network error");
+        let t1 = t0 + secs(30);
+        assert_eq!(p.decide(t1 + secs(30), Some(&cs)), None, "no regular 30 s pulse");
+        assert_eq!(p.decide(t1 + secs(59), Some(&g("dota", 200))), None, "game switch waits too");
+        assert_eq!(p.next_due(t1, Some(&cs)), Some(t1 + SUBSCRIPTION_RETRY));
+        assert_eq!(p.decide(t1 + secs(60), Some(&cs)), Some(Some(cs.clone())));
+        p.on_subscription_required(t1 + secs(60));
+        let t2 = t1 + secs(60);
+        assert_eq!(p.next_due(t2, None), Some(t2 + SUBSCRIPTION_RETRY), "idle still re-checks");
+        assert_eq!(p.decide(t2 + secs(60), None), Some(None));
+    }
+
+    #[test]
+    fn subscribed_button_retries_immediately_and_success_unblocks() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        let cs = g("cs", 100);
+        p.on_subscription_required(t0);
+        p.retry_now();
+        assert_eq!(p.next_due(t0 + secs(1), Some(&cs)), Some(t0 + secs(1)));
+        assert_eq!(p.decide(t0 + secs(1), Some(&cs)), Some(Some(cs.clone())));
+        p.on_success(t0 + secs(1), Some(cs.clone()), 30);
+        assert!(!p.blocked);
+        assert_eq!(p.decide(t0 + secs(10), Some(&cs)), None);
+        assert_eq!(p.next_due(t0 + secs(10), Some(&cs)), Some(t0 + secs(31)), "back to the server interval");
+    }
+
+    #[test]
+    fn forced_retry_still_rejected_waits_a_minute_again() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        p.on_subscription_required(t0);
+        p.retry_now();
+        assert!(p.decide(t0 + secs(5), None).is_some());
+        p.on_subscription_required(t0 + secs(5));
+        assert_eq!(p.decide(t0 + secs(6), None), None);
+        assert_eq!(p.next_due(t0 + secs(6), None), Some(t0 + secs(65)));
+    }
+
+    #[test]
+    fn paused_while_blocked_is_silent_until_button() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        p.on_subscription_required(t0);
+        p.set_paused(true);
+        assert_eq!(p.decide(t0 + secs(120), None), None);
+        assert_eq!(p.next_due(t0 + secs(120), None), None);
+        p.retry_now();
+        assert_eq!(p.decide(t0 + secs(121), None), Some(None));
+        p.set_paused(false);
+        p.on_subscription_required(t0 + secs(121));
+        assert_eq!(p.decide(t0 + secs(181), None), Some(None));
+    }
+
+    #[test]
+    fn network_error_while_blocked_keeps_blocked_and_backs_off() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        p.on_subscription_required(t0);
+        p.retry_now();
+        p.on_failure(t0 + secs(1), None);
+        assert!(p.blocked);
+        assert!(p.failing(None));
+        assert_eq!(p.next_due(t0 + secs(1), None), Some(t0 + secs(6)));
+    }
+
+    #[test]
+    fn channel_name_from_url() {
+        let s = Subscription::new(None, Some("https://t.me/spoteezy".into()));
+        assert_eq!(s.channel.as_deref(), Some("@spoteezy"));
+        let s = Subscription::new(Some(" @teez ".into()), Some("https://t.me/spoteezy".into()));
+        assert_eq!(s.channel.as_deref(), Some("@teez"));
+        let s = Subscription::new(None, Some("https://t.me/+AbCdEf123".into()));
+        assert_eq!((s.channel, s.url.as_deref()), (None, Some("https://t.me/+AbCdEf123")));
+        let s = Subscription::new(Some("@spoteezy".into()), Some("javascript:alert(1)".into()));
+        assert_eq!(s.url, None, "only https:// and tg:// links are opened");
+        assert_eq!(Subscription::new(None, None).channel, None);
     }
 }

@@ -5,6 +5,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use serde_json::Value;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::oneshot;
@@ -13,7 +14,7 @@ use tokio::time::Instant;
 use crate::api::{Api, ApiError, PollResult, User};
 use crate::catalog::Platform;
 use crate::config::{Config, ConfigStore};
-use crate::presence::{self, Cmd, Playing, PresenceHandle};
+use crate::presence::{self, Check, Cmd, Playing, PresenceHandle, Subscription};
 use crate::tray;
 
 pub const DOCS_URL: &str = "https://spoteez.cc/docs/presence";
@@ -75,6 +76,10 @@ pub struct Snapshot {
     pub net_error: bool,
     pub catalog_ready: bool,
     pub show_in_groups: bool,
+    /// Сервер отвечает `403 subscription_required`: экран «Подпишитесь на канал».
+    pub subscription: Option<Subscription>,
+    /// Значок в трее виден. Нет (GNOME без AppIndicator) — окно само предлагает «Выход».
+    pub tray_available: bool,
 }
 
 #[derive(Default)]
@@ -89,6 +94,8 @@ struct Inner {
     net_error: bool,
     catalog_ready: bool,
     show_in_groups: bool,
+    subscription: Option<Subscription>,
+    tray_missing: bool,
     published: Option<Snapshot>,
 }
 
@@ -117,7 +124,12 @@ fn device_name() -> String {
     name.chars().take(64).collect()
 }
 
-fn allowed_link(url: &str) -> bool {
+/// `subscribed` из `/me` противоречит последнему ответу на пульс — проверить пульсом сейчас.
+fn needs_check(subscribed: Option<bool>, blocked: bool, paused: bool) -> bool {
+    !paused && subscribed.is_some_and(|s| s == blocked)
+}
+
+pub(crate) fn allowed_link(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("tg://")
 }
 
@@ -176,6 +188,8 @@ impl AppState {
             net_error: i.net_error && paired,
             catalog_ready: i.catalog_ready,
             show_in_groups: i.show_in_groups,
+            subscription: i.subscription.clone().filter(|_| paired),
+            tray_available: !i.tray_missing,
         }
     }
 
@@ -194,14 +208,70 @@ impl AppState {
         crate::window::send_state(app, &snap);
     }
 
-    pub fn set_presence(&self, app: &AppHandle, game: Option<Playing>, net_error: bool, catalog_ready: bool) {
+    pub fn set_presence(
+        &self,
+        app: &AppHandle,
+        game: Option<Playing>,
+        net_error: bool,
+        catalog_ready: bool,
+        subscription: Option<Subscription>,
+    ) {
         {
             let mut i = self.lock();
             i.game = game;
             i.net_error = net_error;
             i.catalog_ready = catalog_ready;
+            i.subscription = subscription;
         }
         self.publish(app);
+    }
+
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn set_tray_available(&self, app: &AppHandle, available: bool) {
+        self.lock().tray_missing = !available;
+        self.publish(app);
+    }
+
+    /// «Я подписался»: пульс сразу, ответ — когда сервер ответил.
+    pub async fn check_subscription(&self) -> Check {
+        let (tx, rx) = oneshot::channel();
+        let sent = self
+            .lock()
+            .presence
+            .as_ref()
+            .is_some_and(|p| p.tx.send(Cmd::Retry(Some(tx))).is_ok());
+        if !sent {
+            return Check::Failed;
+        }
+        match tokio::time::timeout(Duration::from_secs(30), rx).await {
+            Ok(Ok(c)) => c,
+            _ => Check::Failed,
+        }
+    }
+
+    pub fn open_channel(&self, app: &AppHandle) {
+        let url = self.lock().subscription.as_ref().and_then(|s| s.url.clone());
+        if let Some(url) = url {
+            if let Err(e) = app.opener().open_url(url, None::<&str>) {
+                log::warn!("open url: {e}");
+            }
+        }
+    }
+
+    /// Команды окна, которых нет в `window::handle`.
+    pub async fn ui_command(&self, app: &AppHandle, cmd: &str, _args: &Value) -> Result<Value, String> {
+        match cmd {
+            "check_subscription" => serde_json::to_value(self.check_subscription().await).map_err(|e| e.to_string()),
+            "open_channel" => {
+                self.open_channel(app);
+                Ok(Value::Null)
+            }
+            "quit" => {
+                crate::quit(app);
+                Ok(Value::Null)
+            }
+            _ => Err(format!("unknown command {cmd}")),
+        }
     }
 
     /// Запуск цикла присутствия, если устройство привязано.
@@ -227,6 +297,7 @@ impl AppState {
             i.game = None;
             i.net_error = false;
             i.show_in_groups = true;
+            i.subscription = None;
             let cfg = i.cfg.clone();
             drop(i);
             self.save(&cfg);
@@ -372,6 +443,13 @@ impl AppState {
                         return;
                     }
                     i.show_in_groups = me.show_in_groups;
+                    // Канал и ссылку знает только ответ на пульс: если `/me` расходится с тем, что мы
+                    // знаем, — пульс сразу (но не на паузе).
+                    if needs_check(me.subscribed, i.subscription.is_some(), i.cfg.paused) {
+                        if let Some(p) = &i.presence {
+                            let _ = p.tx.send(Cmd::Retry(None));
+                        }
+                    }
                     if i.cfg.user.as_ref() != Some(&me.user) {
                         i.cfg.user = Some(me.user);
                         let cfg = i.cfg.clone();
@@ -436,5 +514,28 @@ async fn poll_pairing(app: AppHandle, code: String, secret: String, interval: Du
                 state.set_pair_net_error(&app, true);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn me_subscribed_triggers_check_only_on_mismatch() {
+        assert!(needs_check(Some(false), false, false), "/me says not subscribed, pulses still pass");
+        assert!(needs_check(Some(true), true, false), "subscribed while the screen is shown");
+        assert!(!needs_check(Some(true), false, false));
+        assert!(!needs_check(Some(false), true, false), "already on the screen, minute retry is enough");
+        assert!(!needs_check(None, true, false), "old server without the field");
+        assert!(!needs_check(Some(false), false, true), "nothing is sent while paused");
+    }
+
+    #[test]
+    fn links() {
+        assert!(allowed_link("https://t.me/spoteezy"));
+        assert!(allowed_link("tg://resolve?domain=spoteezy"));
+        assert!(!allowed_link("http://t.me/spoteezy"));
+        assert!(!allowed_link("file:///etc/passwd"));
     }
 }

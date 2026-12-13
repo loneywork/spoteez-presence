@@ -40,6 +40,9 @@ pub struct Me {
     pub user: User,
     #[serde(default = "yes")]
     pub show_in_groups: bool,
+    /// Подписан ли пользователь на обязательный канал; `None` — сервер не сообщил.
+    #[serde(default)]
+    pub subscribed: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -63,6 +66,8 @@ pub enum ApiError {
     /// 401 — токен отозван, устройство отвязано.
     Unauthorized,
     RateLimited(u64),
+    /// 403 `subscription_required` на пульсе: нужна подписка на канал.
+    SubscriptionRequired { channel: Option<String>, url: Option<String> },
     Status(u16, String),
     Network(String),
 }
@@ -72,6 +77,7 @@ impl fmt::Display for ApiError {
         match self {
             ApiError::Unauthorized => write!(f, "invalid_token"),
             ApiError::RateLimited(s) => write!(f, "rate_limited ({s}s)"),
+            ApiError::SubscriptionRequired { .. } => write!(f, "subscription_required"),
             ApiError::Status(code, err) => write!(f, "http {code} {err}"),
             ApiError::Network(e) => write!(f, "network: {e}"),
         }
@@ -81,6 +87,24 @@ impl fmt::Display for ApiError {
 impl From<reqwest::Error> for ApiError {
     fn from(e: reqwest::Error) -> Self {
         ApiError::Network(e.without_url().to_string())
+    }
+}
+
+fn classify(status: StatusCode, body: Option<ErrorBody>, retry_header: Option<u64>) -> ApiError {
+    let body = body.unwrap_or(ErrorBody {
+        error: String::new(),
+        retry_after: None,
+        channel: None,
+        url: None,
+    });
+    match status {
+        StatusCode::UNAUTHORIZED => ApiError::Unauthorized,
+        StatusCode::TOO_MANY_REQUESTS => ApiError::RateLimited(body.retry_after.or(retry_header).unwrap_or(30)),
+        StatusCode::FORBIDDEN if body.error == "subscription_required" => ApiError::SubscriptionRequired {
+            channel: body.channel.filter(|c| !c.trim().is_empty()),
+            url: body.url.filter(|u| !u.trim().is_empty()),
+        },
+        s => ApiError::Status(s.as_u16(), body.error),
     }
 }
 
@@ -96,6 +120,10 @@ struct ErrorBody {
     error: String,
     #[serde(default)]
     retry_after: Option<u64>,
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
 }
 
 impl Api {
@@ -132,14 +160,7 @@ impl Api {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse().ok());
         let body: Option<ErrorBody> = resp.json().await.ok();
-        let (error, retry_after) = body.map_or((String::new(), None), |b| (b.error, b.retry_after));
-        Err(match status {
-            StatusCode::UNAUTHORIZED => ApiError::Unauthorized,
-            StatusCode::TOO_MANY_REQUESTS => {
-                ApiError::RateLimited(retry_after.or(retry_header).unwrap_or(30))
-            }
-            s => ApiError::Status(s.as_u16(), error),
-        })
+        Err(classify(status, body, retry_header))
     }
 
     pub async fn pair(&self, device_name: &str, os: &str, app_version: &str) -> Result<PairStart, ApiError> {
@@ -229,5 +250,55 @@ impl Api {
     pub async fn discord_detectable(&self) -> Result<Vec<u8>, ApiError> {
         let rb = self.http.get(DISCORD_DETECTABLE).timeout(Duration::from_secs(120));
         Ok(Self::send(rb).await?.bytes().await?.to_vec())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body(json: &str) -> Option<ErrorBody> {
+        serde_json::from_str(json).ok()
+    }
+
+    #[test]
+    fn subscription_required_is_parsed() {
+        let e = classify(
+            StatusCode::FORBIDDEN,
+            body(r#"{"error":"subscription_required","channel":"@spoteezy","url":"https://t.me/spoteezy"}"#),
+            None,
+        );
+        match e {
+            ApiError::SubscriptionRequired { channel, url } => {
+                assert_eq!(channel.as_deref(), Some("@spoteezy"));
+                assert_eq!(url.as_deref(), Some("https://t.me/spoteezy"));
+            }
+            e => panic!("{e:?}"),
+        }
+        let e = classify(StatusCode::FORBIDDEN, body(r#"{"error":"subscription_required","channel":null,"url":""}"#), None);
+        assert!(matches!(e, ApiError::SubscriptionRequired { channel: None, url: None }));
+    }
+
+    #[test]
+    fn other_403_stays_status() {
+        let e = classify(StatusCode::FORBIDDEN, body(r#"{"error":"rejected"}"#), None);
+        assert!(matches!(e, ApiError::Status(403, ref s) if s == "rejected"));
+        assert!(matches!(classify(StatusCode::FORBIDDEN, None, None), ApiError::Status(403, _)));
+    }
+
+    #[test]
+    fn rate_limit_and_unauthorized() {
+        assert!(matches!(classify(StatusCode::TOO_MANY_REQUESTS, body(r#"{"retry_after":7}"#), Some(9)), ApiError::RateLimited(7)));
+        assert!(matches!(classify(StatusCode::TOO_MANY_REQUESTS, None, Some(9)), ApiError::RateLimited(9)));
+        assert!(matches!(classify(StatusCode::UNAUTHORIZED, None, None), ApiError::Unauthorized));
+    }
+
+    #[test]
+    fn me_subscribed_is_optional() {
+        let me: Me = serde_json::from_str(r#"{"user":{"id":1,"first_name":"A"},"subscribed":false}"#).unwrap();
+        assert_eq!(me.subscribed, Some(false));
+        assert!(me.show_in_groups);
+        let me: Me = serde_json::from_str(r#"{"user":{"id":1,"first_name":"A"}}"#).unwrap();
+        assert_eq!(me.subscribed, None);
     }
 }

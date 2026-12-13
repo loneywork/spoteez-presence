@@ -72,6 +72,16 @@ impl Platform {
             Platform::Linux => os == "linux" || os == "win32",
         }
     }
+
+    /// Linux вдобавок берёт `darwin`-записи «точное имя + аргументы»: так описаны Java-игры
+    /// (`>java` + `net.minecraft.client.main.Main`), которые на Linux запускаются тем же `java`.
+    fn accepts_entry(self, e: &Executable) -> bool {
+        self.accepts(&e.os)
+            || (self == Platform::Linux
+                && e.os == "darwin"
+                && e.name.starts_with('>')
+                && e.arguments.as_deref().is_some_and(|a| !a.trim().is_empty()))
+    }
 }
 
 /// Процесс в том виде, в каком его отдаёт `detect`.
@@ -137,7 +147,7 @@ impl Matcher {
         for game in &catalog.games {
             let idx = m.games.len() as u32;
             let mut used = false;
-            for exe in game.executables.iter().filter(|e| platform.accepts(&e.os)) {
+            for exe in game.executables.iter().filter(|e| platform.accepts_entry(e)) {
                 let name = normalize(exe.name.trim());
                 let arguments = exe
                     .arguments
@@ -287,8 +297,10 @@ impl Candidates {
             }
         }
         match platform {
-            // Wine/Proton: настоящий исполняемый файл — это `.exe` в аргументах.
-            Platform::Linux => {
+            // Wine/Proton: настоящий исполняемый файл — это `.exe` в аргументах. У прочих процессов
+            // (`grep Game.exe`, редактор, оболочка) это просто текст — иначе они «запускались бы позже»
+            // игры и подменяли её время запуска.
+            Platform::Linux if is_wine_process(p) => {
                 for arg in &p.cmd {
                     for path in exe_paths_in(&normalize(arg)) {
                         c.add_path(path);
@@ -307,7 +319,7 @@ impl Candidates {
                     }
                 }
             }
-            Platform::Windows => {}
+            Platform::Linux | Platform::Windows => {}
         }
         c
     }
@@ -325,6 +337,20 @@ impl Candidates {
             self.names.push(name);
         }
     }
+}
+
+fn has_exe_suffix(s: &str) -> bool {
+    let s = s.trim_end_matches(['"', '\'']);
+    s.len() > 4 && s.is_char_boundary(s.len() - 4) && s[s.len() - 4..].eq_ignore_ascii_case(".exe")
+}
+
+/// Процесс Wine/Proton (Linux): исполняемый файл `wine*`/`wine*-preloader` или Windows-имя `*.exe`
+/// (так Wine переименовывает свои процессы). `wineserver` — не игра.
+pub(crate) fn is_wine_process(p: &Proc) -> bool {
+    let exe = p.exe.as_deref().map(|e| e.rsplit('/').next().unwrap_or(e)).unwrap_or("");
+    (exe.starts_with("wine") && !exe.starts_with("wineserver"))
+        || has_exe_suffix(&p.name)
+        || p.cmd.first().is_some_and(|a| has_exe_suffix(a))
 }
 
 /// Все `….exe` в аргументе, в том числе в кавычках и внутри целой командной строки.
@@ -695,18 +721,45 @@ mod tests {
     }
 
     #[test]
+    fn linux_uses_darwin_exact_name_with_arguments() {
+        let mut c = catalog();
+        c.games.push(game("mc-mac", &[("darwin", ">java", Some("net.minecraft.client.main.Main"))]));
+        c.games.push(game("mac-noargs", &[("darwin", ">java", None)]));
+        let m = Matcher::new(&c, Platform::Linux);
+        let java = proc(10, "java", Some("/usr/lib/jvm/java-21/bin/java"), &["java", "-cp", "x.jar", "net.minecraft.client.main.Main"], 5);
+        assert!(detect_id(&m, &[java]).is_some_and(|id| id.starts_with("mc")));
+        let ide = proc(11, "java", Some("/usr/lib/jvm/java-21/bin/java"), &["java", "-jar", "idea.jar"], 5);
+        assert_eq!(detect_id(&m, &[ide]), None, "java without the game arguments is not a game");
+        let mut only_mac = catalog();
+        only_mac.games = vec![game("mc-mac", &[("darwin", ">java", Some("net.minecraft.client.main.Main"))])];
+        let java = proc(12, "java", Some("/usr/bin/java"), &["java", "net.minecraft.client.main.Main"], 5);
+        assert_eq!(detect_id(&Matcher::new(&only_mac, Platform::Linux), &[java]).as_deref(), Some("mc-mac"));
+        assert_eq!(Matcher::new(&only_mac, Platform::Windows).len(), 0);
+    }
+
+    #[test]
     fn wine_and_proton_exe_in_arguments() {
         let m = Matcher::new(&catalog(), Platform::Linux);
         let wine = proc(10, "cs2.exe", Some("/usr/bin/wine64-preloader"), &[r"Z:\home\u\Games\CS\game\bin\win64\cs2.exe", "-novid"], 5);
         assert_eq!(detect_id(&m, &[wine]).as_deref(), Some("cs2"));
-        let proton = proc(
+        let shim = proc(
             11,
+            "steam.exe",
+            Some("/opt/GE-Proton/files/lib/wine/x86_64-unix/wine-preloader"),
+            &[r"c:\windows\system32\steam.exe", "/home/u/.steam/steam/steamapps/common/Counter-Strike Global Offensive/game/bin/win64/cs2.exe"],
+            6,
+        );
+        assert_eq!(detect_id(&m, &[shim]).as_deref(), Some("cs2"));
+        let proton = proc(
+            14,
             "python3",
             Some("/usr/bin/python3.12"),
             &["python3", "/home/u/.steam/steam/steamapps/common/Proton 9.0/proton", "waitforexitandrun", "/home/u/.steam/steam/steamapps/common/Counter-Strike Global Offensive/game/bin/win64/cs2.exe"],
             6,
         );
-        assert_eq!(detect_id(&m, &[proton]).as_deref(), Some("cs2"));
+        assert_eq!(detect_id(&m, &[proton]), None, "the Proton wrapper is not the game; its wine processes are");
+        let grep = proc(15, "bash", Some("/usr/bin/bash"), &["bash", "-c", r"pgrep -af 'win64\cs2.exe'"], 99);
+        assert_eq!(detect_id(&m, &[grep]), None, "text in a shell command is not a running game");
         let quoted = proc(12, "wine", Some("/usr/bin/wine"), &[r#""C:\Program Files\Valve\win64\cs2.exe" -x"#], 7);
         assert_eq!(detect_id(&m, &[quoted]).as_deref(), Some("cs2"));
         let mc = proc(13, "javaw.exe", Some("/usr/bin/wine64-preloader"), &[r"C:\jre\bin\javaw.exe", "net.minecraft.client.main.Main"], 7);

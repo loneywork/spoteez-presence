@@ -32,7 +32,7 @@
         </button>
       </div>
       <footer class="foot">
-        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button>
+        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button><span class="dot-sep" data-quit-only aria-hidden="true"></span><button class="link" type="button" data-quit data-i18n="quit"></button>
       </footer>
     </section>
 
@@ -60,7 +60,44 @@
         <button class="btn btn-ghost" id="btn-cancel" type="button" data-i18n="cancel"></button>
       </div>
       <footer class="foot">
-        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button>
+        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button><span class="dot-sep" data-quit-only aria-hidden="true"></span><button class="link" type="button" data-quit data-i18n="quit"></button>
+      </footer>
+    </section>
+
+    <!-- Подключено, но сервер ждёт подписку на канал (403 subscription_required) -->
+    <section class="screen" id="screen-subscribe" hidden>
+      <header class="brand">
+        <img class="mark" src="teez.svg" alt="" width="32" height="32">
+        <span class="brand-name">SpoTEEZ Presence</span>
+      </header>
+      <div class="body">
+        <h1 data-i18n="sub_title"></h1>
+        <p class="lead" id="sub-text"></p>
+        <div class="channel">
+          <span class="channel-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M20.7 3.3 2.9 10.2c-1.2.5-1.2 1.2 0 1.6l4.6 1.4 1.8 5.4c.2.6.4.8.8.8.4 0 .6-.2.9-.5l2.2-2.1 4.6 3.4c.8.5 1.4.2 1.6-.8l3-14.2c.3-1.3-.5-1.9-1.7-1.4ZM9 13.2l9.3-5.9c.4-.3.8-.1.5.2l-7.8 7.1-.3 3.3L9 13.2Z"/></svg>
+          </span>
+          <div class="channel-text">
+            <p class="channel-name" id="sub-channel"></p>
+            <p class="channel-sub" data-i18n="sub_channel_sub"></p>
+          </div>
+        </div>
+        <div class="waiting">
+          <span class="pulse" aria-hidden="true"></span>
+          <p id="sub-status" role="status" aria-live="polite" data-i18n="sub_waiting"></p>
+        </div>
+        <p class="notice notice-muted" id="sub-game" hidden></p>
+        <p class="notice notice-error" id="sub-error" role="alert" hidden></p>
+      </div>
+      <div class="actions">
+        <button class="btn btn-primary" id="btn-channel" type="button">
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 3.3 2.9 10.2c-1.2.5-1.2 1.2 0 1.6l4.6 1.4 1.8 5.4c.2.6.4.8.8.8.4 0 .6-.2.9-.5l2.2-2.1 4.6 3.4c.8.5 1.4.2 1.6-.8l3-14.2c.3-1.3-.5-1.9-1.7-1.4ZM9 13.2l9.3-5.9c.4-.3.8-.1.5.2l-7.8 7.1-.3 3.3L9 13.2Z"/></svg>
+          <span data-i18n="sub_open"></span>
+        </button>
+        <button class="btn btn-secondary" id="btn-subscribed" type="button"><span data-i18n="sub_done"></span></button>
+      </div>
+      <footer class="foot">
+        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button><span class="dot-sep" data-quit-only aria-hidden="true"></span><button class="link" type="button" data-quit data-i18n="quit"></button>
       </footer>
     </section>
 
@@ -89,6 +126,7 @@
         </div>
         <p class="notice notice-warn" id="net-error" data-i18n="net_error" hidden></p>
         <p class="notice notice-muted" id="groups-off" data-i18n="groups_off" hidden></p>
+        <p class="notice notice-muted" id="no-tray" data-i18n="no_tray" hidden></p>
 
         <ul class="settings">
           <li>
@@ -120,7 +158,7 @@
         </ul>
       </div>
       <footer class="foot">
-        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button>
+        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button><span class="dot-sep" data-quit-only aria-hidden="true"></span><button class="link" type="button" data-quit data-i18n="quit"></button>
       </footer>
     </section>
   </main>

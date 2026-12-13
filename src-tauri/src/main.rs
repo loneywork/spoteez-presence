@@ -4,6 +4,8 @@ mod api;
 mod catalog;
 mod config;
 mod detect;
+#[cfg(target_os = "linux")]
+mod linux_tray;
 mod presence;
 mod state;
 mod tray;
@@ -90,7 +92,15 @@ fn main() {
             let state = AppState::new(paths.app_config_dir()?, paths.app_cache_dir()?);
             app.manage(state);
             let handle = app.handle().clone();
-            tray::create(&handle)?;
+            #[cfg(target_os = "linux")]
+            let tray_ok = linux_tray::library_present();
+            #[cfg(not(target_os = "linux"))]
+            let tray_ok = true;
+            if tray_ok {
+                tray::create(&handle)?;
+            }
+            #[cfg(target_os = "linux")]
+            linux_tray::watch(&handle, tray_ok, hidden);
             let state = handle.state::<AppState>();
             if state.is_paired() {
                 state.start_presence(&handle);

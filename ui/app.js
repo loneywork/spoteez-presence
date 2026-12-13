@@ -43,6 +43,20 @@ const STRINGS = {
     err_rate_limited: "Слишком много попыток. Попробуйте через {s} с.",
     err_server: "Сервер ответил ошибкой. Попробуйте позже.",
     err_unlink: "Не получилось отвязать: нет связи с сервером.",
+    sub_title: "Подпишитесь на канал",
+    sub_text: "Бот показывает игры только подписчикам {channel}. Подпишитесь — статус включится сам.",
+    sub_text_nameless: "Бот показывает игры только подписчикам канала SpoTEEZ. Подпишитесь — статус включится сам.",
+    sub_channel_default: "Канал SpoTEEZ",
+    sub_channel_sub: "Канал в Telegram",
+    sub_waiting: "Проверяем раз в минуту",
+    sub_checking: "Проверяем…",
+    sub_open: "Открыть канал",
+    sub_done: "Я подписался",
+    sub_game: "«{game}» запущена — бот увидит её после подписки.",
+    err_sub_required: "Подписка пока не найдена. Подпишитесь и нажмите ещё раз.",
+    err_sub_failed: "Нет связи с сервером. Проверим снова через минуту.",
+    no_tray: "Этот рабочий стол не показывает значки в трее. Программа работает и с закрытым окном — снова откройте её из меню приложений.",
+    quit: "Выход",
     h: "ч",
     min: "мин",
   },
@@ -83,6 +97,20 @@ const STRINGS = {
     err_rate_limited: "Too many attempts. Try again in {s} s.",
     err_server: "The server returned an error. Try again later.",
     err_unlink: "Couldn't disconnect: the server is unreachable.",
+    sub_title: "Subscribe to the channel",
+    sub_text: "The bot shows games only for subscribers of {channel}. Subscribe and your status turns on by itself.",
+    sub_text_nameless: "The bot shows games only for subscribers of the SpoTEEZ channel. Subscribe and your status turns on by itself.",
+    sub_channel_default: "SpoTEEZ channel",
+    sub_channel_sub: "Telegram channel",
+    sub_waiting: "Checking every minute",
+    sub_checking: "Checking…",
+    sub_open: "Open channel",
+    sub_done: "I've subscribed",
+    sub_game: "“{game}” is running — the bot will see it once you subscribe.",
+    err_sub_required: "No subscription yet. Subscribe and press the button again.",
+    err_sub_failed: "Can't reach the server. We'll check again in a minute.",
+    no_tray: "This desktop doesn't show tray icons. The app keeps working with the window closed — open it again from the app menu.",
+    quit: "Quit",
     h: "h",
     min: "min",
   },
@@ -154,6 +182,17 @@ function tickPairing() {
   $("pair-countdown").textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
 }
 
+function renderSubscribe(s) {
+  const sub = s.subscription;
+  $("sub-text").textContent = sub.channel ? t("sub_text", { channel: sub.channel }) : t("sub_text_nameless");
+  $("sub-channel").textContent = sub.channel || t("sub_channel_default");
+  $("btn-channel").hidden = !sub.url;
+  const game = $("sub-game");
+  game.hidden = !s.game || s.paused || !$("sub-error").hidden;
+  if (s.game) game.textContent = t("sub_game", { game: s.game.name });
+  document.querySelector("#screen-subscribe .waiting").classList.toggle("trouble", s.net_error);
+}
+
 function renderPaired(s) {
   const u = s.user || { first_name: "", username: null };
   $("user-name").textContent = u.first_name;
@@ -196,6 +235,7 @@ function renderPaired(s) {
 
   $("net-error").hidden = !s.net_error;
   $("groups-off").hidden = s.show_in_groups;
+  $("no-tray").hidden = s.tray_available !== false;
   $("tg-pause").checked = s.paused;
 }
 
@@ -218,9 +258,14 @@ function render(s) {
     applyLang(lang);
   }
   for (const el of document.querySelectorAll(".version")) el.textContent = `v${s.version}`;
-  showScreen(s.phase);
+  const noTray = s.tray_available === false;
+  for (const el of document.querySelectorAll("[data-quit], [data-quit-only]")) el.hidden = !noTray;
+  const name = s.phase === "paired" && s.subscription ? "subscribe" : s.phase;
+  if (name !== "subscribe") $("sub-error").hidden = true;
+  showScreen(name);
   if (s.phase === "unpaired") renderUnpaired(s);
   else if (s.phase === "pairing") renderPairing(s);
+  else if (name === "subscribe") renderSubscribe(s);
   else renderPaired(s);
 
   clearInterval(ticker);
@@ -245,6 +290,27 @@ function bind() {
   $("btn-reopen").addEventListener("click", () => call("open_pair_link"));
   $("btn-cancel").addEventListener("click", () => call("cancel_pairing"));
   for (const el of document.querySelectorAll("[data-docs]")) el.addEventListener("click", () => call("open_docs"));
+  for (const el of document.querySelectorAll("[data-quit]")) el.addEventListener("click", () => call("quit"));
+
+  $("btn-channel").addEventListener("click", () => call("open_channel"));
+  $("btn-subscribed").addEventListener("click", (e) =>
+    busy(e.currentTarget, async () => {
+      const status = $("sub-status");
+      const err = $("sub-error");
+      err.hidden = true;
+      status.textContent = t("sub_checking");
+      let result = "failed";
+      try {
+        result = await call("check_subscription");
+      } catch {}
+      status.textContent = t("sub_waiting");
+      if (result !== "subscribed" && screen === "subscribe") {
+        err.textContent = t(result === "required" ? "err_sub_required" : "err_sub_failed");
+        err.hidden = false;
+        $("sub-game").hidden = true;
+      }
+    }),
+  );
 
   $("tg-pause").addEventListener("change", (e) => call("set_paused", { paused: e.currentTarget.checked }));
   $("tg-autostart").addEventListener("change", async (e) => {
