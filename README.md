@@ -31,6 +31,18 @@ stop it. “Start when I sign in” starts it hidden at login.
   `~/Library/Application Support/cc.spoteez.presence` on macOS).
 * **Pause** stops sending anything; **Disconnect** revokes the token on the server.
 
+## Footprint
+
+The background part is a Rust process with a tray icon. The window runs in a separate process
+(`spoteez-presence --ui`) that exits when the window is closed, so WebKit memory goes back to the system.
+Measured on Fedora 44 / KDE Wayland with Discord's full catalog (10 471 games):
+
+| | RSS | PSS | CPU |
+|---|---|---|---|
+| background, no window | 72 MB | 56 MB | ~0.1 % |
+| window open (incl. WebKit processes) | 492 MB | 318 MB | ~0.2 % |
+| after closing the window | 72 MB | 56 MB | ~0.07 % |
+
 ## Build
 
 Requirements: Rust (stable), Node 22 (only for `tauri-cli`), and the Tauri 2 system dependencies.
