@@ -14,7 +14,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_opener::OpenerExt;
 use tokio::sync::oneshot;
 
 use crate::state::{AppState, Snapshot, DOCS_URL};
@@ -157,7 +156,7 @@ async fn handle(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String
             Ok(al.is_enabled().unwrap_or(enabled).into())
         }
         "open_docs" => {
-            let _ = app.opener().open_url(DOCS_URL, None::<&str>);
+            crate::state::open_link(app, DOCS_URL);
             Ok(Value::Null)
         }
         _ => state.ui_command(app, cmd, &args).await,

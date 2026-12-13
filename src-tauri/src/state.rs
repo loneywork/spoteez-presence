@@ -129,6 +129,68 @@ fn needs_check(subscribed: Option<bool>, blocked: bool, paused: bool) -> bool {
     !paused && subscribed.is_some_and(|s| s == blocked)
 }
 
+/// Открыть ссылку в браузере или Telegram.
+pub fn open_link(app: &AppHandle, url: &str) {
+    #[cfg(target_os = "linux")]
+    if let (Some(appdir), Some(_)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) {
+        // AppRun подменяет LD_LIBRARY_PATH, GTK_*, GIO_MODULE_DIR на библиотеки из AppImage; браузер или
+        // Telegram, запущенные с ними, могут не стартовать. xdg-open получает окружение системы.
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(url);
+        for (key, value) in host_env(std::env::vars_os(), &appdir) {
+            match value {
+                Some(v) => cmd.env(key, v),
+                None => cmd.env_remove(key),
+            };
+        }
+        match cmd.spawn() {
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());
+                return;
+            }
+            Err(e) => log::warn!("xdg-open: {e}"),
+        }
+    }
+    if let Err(e) = app.opener().open_url(url, None::<&str>) {
+        log::warn!("open url: {e}");
+    }
+}
+
+/// Переменные, которые AppRun (linuxdeploy и его GTK-плагин) поменял: списки путей — без каталогов
+/// AppImage, остальное — удалить. `None` — удалить переменную.
+#[cfg(target_os = "linux")]
+fn host_env(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    appdir: &std::ffi::OsStr,
+) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    const LISTS: [&str; 3] = ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS"];
+    const APPRUN: [&str; 11] = [
+        "APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_DATA_PREFIX", "GTK_EXE_PREFIX", "GTK_PATH", "GTK_IM_MODULE_FILE",
+        "GDK_PIXBUF_MODULE_FILE", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR",
+    ];
+    let dir = appdir.as_bytes();
+    let inside = |p: &[u8]| !dir.is_empty() && p.starts_with(dir);
+    let mut out = Vec::new();
+    for (key, value) in vars {
+        let k = key.to_string_lossy();
+        let v = value.as_bytes();
+        if LISTS.contains(&k.as_ref()) {
+            let kept: Vec<&[u8]> = v.split(|b| *b == b':').filter(|p| !p.is_empty() && !inside(p)).collect();
+            if kept.len() != v.split(|b| *b == b':').filter(|p| !p.is_empty()).count() {
+                let joined = kept.join(&b':');
+                out.push((key, (!joined.is_empty()).then(|| std::ffi::OsString::from_vec(joined))));
+            }
+        } else if APPRUN.contains(&k.as_ref())
+            || k == "GI_TYPELIB_PATH" && inside(v)
+            || k == "GTK_THEME" && v.starts_with(b"Adwaita:")
+        {
+            out.push((key, None));
+        }
+    }
+    out
+}
+
 pub(crate) fn allowed_link(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("tg://")
 }
@@ -252,9 +314,7 @@ impl AppState {
     pub fn open_channel(&self, app: &AppHandle) {
         let url = self.lock().subscription.as_ref().and_then(|s| s.url.clone());
         if let Some(url) = url {
-            if let Err(e) = app.opener().open_url(url, None::<&str>) {
-                log::warn!("open url: {e}");
-            }
+            open_link(app, &url);
         }
     }
 
@@ -383,9 +443,7 @@ impl AppState {
     pub fn open_pair_link(&self, app: &AppHandle) {
         let url = self.lock().pairing.as_ref().map(|p| p.url.clone());
         if let Some(url) = url {
-            if let Err(e) = app.opener().open_url(url, None::<&str>) {
-                log::warn!("open url: {e}");
-            }
+            open_link(app, &url);
         }
     }
 
@@ -529,6 +587,40 @@ mod tests {
         assert!(!needs_check(Some(false), true, false), "already on the screen, minute retry is enough");
         assert!(!needs_check(None, true, false), "old server without the field");
         assert!(!needs_check(Some(false), false, true), "nothing is sent while paused");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_env_is_stripped_for_xdg_open() {
+        use std::ffi::OsString;
+        let vars = [
+            ("PATH", "/tmp/.mount_X/usr/bin/:/tmp/.mount_X/usr/sbin/:/usr/local/bin:/usr/bin"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_X/usr/lib/:/tmp/.mount_X/lib/"),
+            ("XDG_DATA_DIRS", "/tmp/.mount_X/usr/share:/usr/share:/usr/local/share"),
+            ("GIO_MODULE_DIR", "/tmp/.mount_X//usr/lib/gio/modules"),
+            ("GI_TYPELIB_PATH", "/tmp/.mount_X//usr/lib/girepository-1.0"),
+            ("GTK_THEME", "Adwaita:dark"),
+            ("APPIMAGE", "/home/u/SpoTEEZ.AppImage"),
+            ("HOME", "/home/u"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let mut got: Vec<(String, Option<String>)> = host_env(vars.into_iter(), "/tmp/.mount_X".as_ref())
+            .into_iter()
+            .map(|(k, v)| (k.into_string().unwrap(), v.map(|v| v.into_string().unwrap())))
+            .collect();
+        got.sort();
+        let want = [
+            ("APPIMAGE", None),
+            ("GIO_MODULE_DIR", None),
+            ("GI_TYPELIB_PATH", None),
+            ("GTK_THEME", None),
+            ("LD_LIBRARY_PATH", None),
+            ("PATH", Some("/usr/local/bin:/usr/bin")),
+            ("XDG_DATA_DIRS", Some("/usr/share:/usr/local/share")),
+        ]
+        .map(|(k, v)| (k.to_string(), v.map(str::to_string)));
+        assert_eq!(got, want);
     }
 
     #[test]
