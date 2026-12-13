@@ -3,7 +3,7 @@ FROM fedora:44
 
 RUN dnf -y install --setopt=install_weak_deps=False \
         gcc gcc-c++ make pkgconf-pkg-config file curl git xz \
-        webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel openssl-devel \
+        webkit2gtk4.1-devel gtk3-devel libayatana-appindicator-gtk3-devel librsvg2-devel openssl-devel \
         rpm-build nodejs npm \
     && dnf clean all
 

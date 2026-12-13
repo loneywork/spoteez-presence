@@ -1,0 +1,135 @@
+name: Linux
+
+on:
+  push:
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # gh release upload на теги v*
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Старая glibc (2.35): пакеты и AppImage запускаются на большинстве дистрибутивов.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    outputs:
+      version: ${{ steps.dist.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev \
+            build-essential file patchelf xdg-utils xvfb xauth dbus dbus-x11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Build .deb, .rpm, .AppImage
+        run: npx tauri build --bundles deb,rpm,appimage
+
+      - name: Collect artifacts
+        id: dist
+        run: |
+          ver=$(node -p "const c=require('./src-tauri/tauri.conf.json'); c.version.endsWith('.json') ? require(require('path').resolve('src-tauri', c.version)).version : c.version")
+          b=src-tauri/target/release/bundle
+          mkdir -p dist/linux
+          cp "$(ls $b/deb/*.deb | head -1)" "dist/linux/SpoTEEZ-Presence_${ver}_linux_amd64.deb"
+          cp "$(ls $b/rpm/*.rpm | head -1)" "dist/linux/SpoTEEZ-Presence_${ver}_linux_x86_64.rpm"
+          cp "$(ls $b/appimage/*.AppImage | head -1)" "dist/linux/SpoTEEZ-Presence_${ver}_linux_x86_64.AppImage"
+          chmod +x dist/linux/*.AppImage
+          ls -l dist/linux
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+
+      - name: Package info (glibc, dependencies)
+        run: |
+          bin=src-tauri/target/release/spoteez-presence
+          echo "max GLIBC symbol: $(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+          dpkg-deb -I dist/linux/*.deb | sed -n '/Package:/,$p'
+          dpkg-deb -c dist/linux/*.deb
+          rpm -qpR dist/linux/*.rpm 2>/dev/null || true
+
+      - name: Smoke test — AppImage (mock, fake game, registry.vdf, 401, subscription)
+        run: xvfb-run -a dbus-run-session -- python3 tools/ci_smoke_linux.py --bin "dist/linux/SpoTEEZ-Presence_${{ steps.dist.outputs.version }}_linux_x86_64.AppImage"
+
+      - name: Install .deb and smoke test the installed binary
+        run: |
+          sudo apt-get install -y "./dist/linux/SpoTEEZ-Presence_${{ steps.dist.outputs.version }}_linux_amd64.deb"
+          test -x /usr/bin/spoteez-presence
+          ls /usr/share/applications/ | grep -i spoteez
+          ! ldd /usr/bin/spoteez-presence | grep 'not found'
+          xvfb-run -a dbus-run-session -- python3 tools/ci_smoke_linux.py --bin /usr/bin/spoteez-presence --quick
+          sudo apt-get remove -y spoteez-presence
+          test ! -e /usr/bin/spoteez-presence
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpoTEEZ-Presence_${{ steps.dist.outputs.version }}_linux
+          path: dist/linux/*
+          if-no-files-found: error
+
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/linux/* --clobber
+
+  rpm:
+    # Установка .rpm на Fedora: зависимости разрешаются, бинарник запускается.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: SpoTEEZ-Presence_${{ needs.build.outputs.version }}_linux
+          path: dist
+
+      - name: Install .rpm
+        run: |
+          dnf -y install --setopt=install_weak_deps=False ./dist/*.rpm python3 xorg-x11-server-Xvfb xvfb-run dbus-daemon
+          rpm -qi spoteez-presence
+          ! ldd /usr/bin/spoteez-presence | grep 'not found'
+
+      - name: Smoke test the installed binary
+        run: xvfb-run -a dbus-run-session -- python3 tools/ci_smoke_linux.py --bin /usr/bin/spoteez-presence --quick
+
+      - name: Remove
+        run: |
+          dnf -y remove spoteez-presence
+          test ! -e /usr/bin/spoteez-presence
