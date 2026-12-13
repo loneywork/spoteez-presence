@@ -2,17 +2,40 @@ name: Linux
 
 on:
   push:
-    paths-ignore: ["**.md", "docs/**"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/workflows/windows.yml"
+      - ".github/workflows/macos.yml"
+      - "tools/*windows*"
+      - "tools/*macos*"
+      - "src-tauri/src/detect/windows.rs"
+      - "src-tauri/src/detect/macos.rs"
+      - "src-tauri/tauri.windows.conf.json"
+      - "src-tauri/tauri.macos.conf.json"
+      - "src-tauri/Info.plist"
   pull_request:
-    paths-ignore: ["**.md", "docs/**"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/workflows/windows.yml"
+      - ".github/workflows/macos.yml"
+      - "tools/*windows*"
+      - "tools/*macos*"
+      - "src-tauri/src/detect/windows.rs"
+      - "src-tauri/src/detect/macos.rs"
+      - "src-tauri/tauri.windows.conf.json"
+      - "src-tauri/tauri.macos.conf.json"
+      - "src-tauri/Info.plist"
   workflow_dispatch:
 
 permissions:
   contents: write # gh release upload на теги v*
 
+# На push не отменяем идущий прогон (в main часто пушат правки других ОС): следующий ждёт в очереди.
 concurrency:
   group: linux-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
