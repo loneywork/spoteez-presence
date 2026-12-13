@@ -871,6 +871,36 @@ def scenario(metrics):
         stop(steam)
 
 
+def dmg_smoke(dmg):
+    """Запуск прямо из смонтированного .dmg: работает, но автозапуск с временным путём не включается."""
+    global BIN
+    out = subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-plist", str(dmg)], check=True,
+                         capture_output=True).stdout
+    mnt = Path(next(e["mount-point"] for e in plistlib.loads(out)["system-entities"] if e.get("mount-point")))
+    log(f"  смонтирован в {mnt}")
+    saved = BIN
+    try:
+        apps = list(mnt.glob("*.app"))
+        check(len(apps) == 1 and (mnt / "Applications").exists(), f"dmg content: {list(mnt.iterdir())}")
+        check(subprocess.run(["codesign", "--verify", "--deep", "--strict", str(apps[0])]).returncode == 0,
+              "codesign of the app inside the dmg")
+        BIN = apps[0] / "Contents/MacOS/spoteez-presence"
+        app = start_app()
+        u, _w = wait_window(app.pid)
+        if not config().get("token"):
+            log("  не привязано — переключателя автозапуска нет, проверен только запуск")
+        elif str(BIN).startswith("/Volumes/"):
+            press(u, "Запускать при входе в систему", ("AXCheckBox",))
+            time.sleep(3)
+            check(not launch_agents(), "no launch agent from a disk image")
+            check("autostart: the app runs from a disk image" in (OUT / "app.log").read_text(), "refusal logged")
+        tray_click(app.pid, "Выход")
+        check(app.wait(15) == 0, "exit")
+    finally:
+        BIN = saved
+        subprocess.run(["hdiutil", "detach", str(mnt)], capture_output=True)
+
+
 def rosetta_smoke():
     """x86_64-часть универсального бинарника под Rosetta: стартует, грузит каталог, не падает."""
     if subprocess.run(["arch", "-x86_64", "/usr/bin/true"], capture_output=True).returncode != 0:
@@ -893,6 +923,7 @@ def main():
     ap.add_argument("--out", default="e2e-macos")
     ap.add_argument("--skip-discord", action="store_true")
     ap.add_argument("--rosetta", action="store_true", help="проверить x86_64-часть под Rosetta")
+    ap.add_argument("--dmg", help="запустить программу из смонтированного .dmg")
     args = ap.parse_args()
     APP = Path(args.app).resolve()
     BIN = APP / "Contents/MacOS/spoteez-presence"
@@ -911,6 +942,10 @@ def main():
     start_mock()
     try:
         scenario(metrics)
+        if args.dmg:
+            @step(".dmg: содержимое, подпись, запуск из /Volumes без автозапуска со временным путём")
+            def _():
+                dmg_smoke(args.dmg)
         if args.rosetta:
             @step("Rosetta: x86_64-часть универсального бинарника запускается")
             def _():

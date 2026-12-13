@@ -122,6 +122,21 @@ struct Request {
     args: Value,
 }
 
+#[cfg(target_os = "macos")]
+fn macos_temporary_location(exe: &str) -> bool {
+    exe.starts_with("/Volumes/") || exe.contains("/AppTranslocation/")
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn macos_temporary_locations() {
+    let exe = "SpoTEEZ Presence.app/Contents/MacOS/spoteez-presence";
+    assert!(macos_temporary_location(&format!("/Volumes/SpoTEEZ Presence/{exe}")));
+    assert!(macos_temporary_location(&format!("/private/var/folders/x/T/AppTranslocation/0A1B/d/{exe}")));
+    assert!(!macos_temporary_location(&format!("/Applications/{exe}")));
+    assert!(!macos_temporary_location(&format!("/Users/u/Applications/{exe}")));
+}
+
 fn arg_bool(args: &Value, key: &str) -> Result<bool, String> {
     args.get(key).and_then(Value::as_bool).ok_or_else(|| format!("missing {key}"))
 }
@@ -151,6 +166,13 @@ async fn handle(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String
         "get_autostart" => Ok(app.autolaunch().is_enabled().unwrap_or(false).into()),
         "set_autostart" => {
             let enabled = arg_bool(&args, "enabled")?;
+            // Из образа диска или из копии, которую Gatekeeper запустил во временном каталоге,
+            // агент входа указывал бы на путь, которого после перезагрузки нет.
+            #[cfg(target_os = "macos")]
+            if enabled && std::env::current_exe().is_ok_and(|p| macos_temporary_location(&p.to_string_lossy())) {
+                log::warn!("autostart: the app runs from a disk image or a translocated copy");
+                return Err("move_to_applications".into());
+            }
             let al = app.autolaunch();
             if enabled { al.enable() } else { al.disable() }.map_err(|e| e.to_string())?;
             Ok(al.is_enabled().unwrap_or(enabled).into())

@@ -109,7 +109,7 @@ jobs:
         run: |
           DISCORD=--skip-discord
           if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.discord }}" = "true" ]; then DISCORD=; fi
-          python3 tools/e2e_macos.py --app "$APP" --out e2e-macos --rosetta $DISCORD
+          python3 tools/e2e_macos.py --app "$APP" --dmg "$DMG" --out e2e-macos --rosetta $DISCORD
 
       - name: Package
         if: success()
