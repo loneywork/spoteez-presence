@@ -44,6 +44,13 @@ impl UiProcess {
 
 /// Показать окно: поднять существующее или запустить процесс окна.
 pub fn show(app: &AppHandle) {
+    // Право вывести окно на передний план (есть после клика по трею или второго запуска)
+    // передаём процессу окна.
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+        AllowSetForegroundWindow(ASFW_ANY);
+    }
     let ui = app.state::<UiProcess>();
     if ui.send(&json!({"event": "focus"})) {
         return;
@@ -59,11 +66,14 @@ pub fn show(app: &AppHandle) {
 }
 
 fn spawn(app: &AppHandle) -> std::io::Result<()> {
-    let mut child: Child = Command::new(std::env::current_exe()?)
-        .arg(UI_ARG)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.arg(UI_ARG).stdin(Stdio::piped()).stdout(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    let mut child: Child = cmd.spawn()?;
     let stdout = child.stdout.take().expect("piped stdout");
     *app.state::<UiProcess>().stdin.lock().unwrap_or_else(|e| e.into_inner()) = child.stdin.take();
     log::info!("window process {} started", child.id());
@@ -150,7 +160,7 @@ async fn handle(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String
             let _ = app.opener().open_url(DOCS_URL, None::<&str>);
             Ok(Value::Null)
         }
-        _ => Err(format!("unknown command {cmd}")),
+        _ => state.ui_command(app, cmd, &args).await,
     }
 }
 

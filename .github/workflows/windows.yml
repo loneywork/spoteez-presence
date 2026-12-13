@@ -1,0 +1,117 @@
+name: Windows
+
+on:
+  push:
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # gh release upload на теги v*
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Build installer (NSIS) and exe
+        run: npx tauri build --bundles nsis
+
+      - name: Collect artifacts
+        id: dist
+        shell: pwsh
+        run: |
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $ver = $conf.version
+          if ($ver -like '*.json') { $ver = (Get-Content (Join-Path src-tauri $ver) -Raw | ConvertFrom-Json).version }
+          New-Item -ItemType Directory -Force dist/windows | Out-Null
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $setup.FullName "dist/windows/SpoTEEZ-Presence_${ver}_windows_x64-setup.exe"
+          Copy-Item src-tauri/target/release/spoteez-presence.exe "dist/windows/SpoTEEZ-Presence_${ver}_windows_x64-portable.exe"
+          Get-ChildItem dist/windows | Format-Table Name, Length
+          "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: No console subsystem
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem dist/windows/*.exe) {
+            $b = [IO.File]::ReadAllBytes($f.FullName)
+            $pe = [BitConverter]::ToInt32($b, 0x3C)
+            $sub = [BitConverter]::ToUInt16($b, $pe + 24 + 68)
+            "$($f.Name): subsystem $sub"
+            if ($sub -ne 2) { throw "$($f.Name) is not a GUI (windows) subsystem exe" }
+          }
+
+      - name: E2E (mock server, fake games, Steam registry, window via CDP)
+        run: |
+          python -m pip install --quiet websocket-client
+          python tools/e2e_windows.py --exe "dist/windows/SpoTEEZ-Presence_${{ steps.dist.outputs.version }}_windows_x64-portable.exe" --isolate --catalog-memory --artifacts e2e
+
+      - name: Installer smoke test (silent install, uninstall)
+        shell: pwsh
+        run: |
+          $setup = "dist/windows/SpoTEEZ-Presence_${{ steps.dist.outputs.version }}_windows_x64-setup.exe"
+          Start-Process -Wait -FilePath $setup -ArgumentList '/S'
+          $key = Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Get-ItemProperty | Where-Object DisplayName -eq 'SpoTEEZ Presence'
+          if (-not $key) { throw 'no HKCU uninstall entry (per-user install expected)' }
+          $dir = $key.InstallLocation.Trim('"')
+          "installed to $dir, version $($key.DisplayVersion)"
+          if (-not (Test-Path "$dir\spoteez-presence.exe")) { throw 'exe not installed' }
+          if ($dir -notlike "$env:LOCALAPPDATA*") { throw "not in the user profile: $dir" }
+          Start-Process -Wait -FilePath "$dir\uninstall.exe" -ArgumentList '/S'
+          for ($i = 0; $i -lt 30 -and (Test-Path "$dir\spoteez-presence.exe"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$dir\spoteez-presence.exe") { throw 'uninstall left the exe' }
+          'uninstalled'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpoTEEZ-Presence_${{ steps.dist.outputs.version }}_windows_x64
+          path: dist/windows/*.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-windows
+          path: e2e/
+          if-no-files-found: ignore
+
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$env:GITHUB_REF_NAME" (Get-ChildItem dist/windows/*.exe).FullName --clobber
+        shell: pwsh

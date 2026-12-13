@@ -36,6 +36,7 @@ impl Detector {
 
 /// Обновляет только то, что нужно для сопоставления: путь, аргументы (один раз на процесс)
 /// и время запуска; потоки не перечисляются.
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn refresh(sys: &mut System) {
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
@@ -47,6 +48,7 @@ pub(crate) fn refresh(sys: &mut System) {
     );
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn collect(sys: &System) -> Vec<Proc> {
     sys.processes()
         .values()
