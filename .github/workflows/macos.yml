@@ -1,0 +1,142 @@
+name: macOS
+
+on:
+  push:
+    branches: [main, "ci/macos*"]
+    tags: ["v*"]
+    paths: &paths
+      - "src-tauri/**"
+      - "!src-tauri/src/detect/linux.rs"
+      - "!src-tauri/src/detect/windows.rs"
+      - "!src-tauri/tauri.linux.conf.json"
+      - "!src-tauri/tauri.windows.conf.json"
+      - "ui/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tools/mock_server.py"
+      - "tools/*macos*"
+      - ".github/workflows/macos.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      discord:
+        description: "e2e с полным каталогом Discord (замеры памяти)"
+        type: boolean
+        default: true
+
+# Минуты macOS платные: новый пуш отменяет прогон по той же ветке.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: build, test, e2e (universal)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # gh release upload на теге
+    env:
+      CARGO_TERM_COLOR: always
+      TARGET: universal-apple-darwin
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm ci
+          sw_vers; rustc -V; xcodebuild -version | head -1
+          VERSION=$(node -p "const c=require('./src-tauri/tauri.conf.json'); /\.json$/.test(c.version) ? require('./src-tauri/'+c.version).version : c.version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "version $VERSION"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: macos
+
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Tests on the real Discord catalog
+        working-directory: src-tauri
+        run: |
+          if curl -fsSL -A "Mozilla/5.0" --retry 3 -o "$RUNNER_TEMP/detectable.json" https://discord.com/api/v9/applications/detectable; then
+            SPOTEEZ_DISCORD_JSON="$RUNNER_TEMP/detectable.json" cargo test -- --ignored --nocapture
+          else
+            echo "::warning::Discord catalog is unavailable from the runner, skipped"
+          fi
+
+      - name: Build .app and .dmg
+        run: npx tauri build --ci --target "$TARGET"
+
+      - name: Inspect bundle
+        run: |
+          B=src-tauri/target/$TARGET/release/bundle
+          APP="$B/macos/SpoTEEZ Presence.app"
+          DMG=$(ls "$B"/dmg/*.dmg)
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          echo "DMG=$DMG" >> "$GITHUB_ENV"
+          ls -la "$B/macos" "$B/dmg"
+          lipo -archs "$APP/Contents/MacOS/spoteez-presence" | tee /dev/stderr | grep -q "x86_64 arm64"
+          codesign -dv --verbose=4 "$APP" 2>&1 | tee codesign.txt
+          grep -q "Signature=adhoc" codesign.txt
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          plutil -p "$APP/Contents/Info.plist"
+          test "$(plutil -extract LSUIElement raw "$APP/Contents/Info.plist")" = "true"
+          hdiutil verify "$DMG"
+          spctl -a -vv "$APP" || echo "Gatekeeper: not notarized (expected)"
+          du -sh "$APP" "$DMG"
+
+      - name: e2e (mock server, Accessibility, real menu bar click)
+        run: |
+          DISCORD=--skip-discord
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.discord }}" = "true" ]; then DISCORD=; fi
+          python3 tools/e2e_macos.py --app "$APP" --out e2e-macos --rosetta $DISCORD
+
+      - name: Package
+        if: success()
+        run: |
+          mkdir -p dist
+          cp "$DMG" "dist/SpoTEEZ-Presence_${VERSION}_macos_universal.dmg"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/SpoTEEZ-Presence_${VERSION}_macos_universal.app.zip"
+          (cd dist && shasum -a 256 * | tee SHA256SUMS-macos.txt)
+
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: SpoTEEZ-Presence_${{ env.VERSION }}_macos_universal
+          path: dist/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-macos
+          path: |
+            e2e-macos
+            codesign.txt
+          if-no-files-found: ignore
+
+      - name: Upload to the release
+        if: success() && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber

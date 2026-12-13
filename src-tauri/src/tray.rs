@@ -2,7 +2,9 @@
 
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::{TrayIcon, TrayIconBuilder};
+#[cfg(not(target_os = "macos"))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
 use crate::state::{AppState, Lang, Phase, Snapshot};
@@ -96,23 +98,13 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&status, &sep, &open, &pause, &sep2, &quit])?;
 
     let builder = TrayIconBuilder::with_id("main");
+    // macOS: меню по клику, как у всех значков строки меню; окно — пунктом «Открыть».
     #[cfg(target_os = "macos")]
-    let builder = builder.icon_templated(icon());
+    let builder = builder.icon_templated(icon()).show_menu_on_left_click(true);
     #[cfg(not(target_os = "macos"))]
-    let builder = builder.icon(icon());
-    let icon = builder
-        .tooltip("SpoTEEZ Presence")
-        .menu(&menu)
+    let builder = builder
+        .icon(icon())
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => crate::show_window(app),
-            "pause" => {
-                let state = app.state::<AppState>();
-                state.set_paused(app, !state.paused());
-            }
-            "quit" => crate::quit(app),
-            _ => {}
-        })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -122,6 +114,18 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             {
                 crate::show_window(tray.app_handle());
             }
+        });
+    let icon = builder
+        .tooltip("SpoTEEZ Presence")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => crate::show_window(app),
+            "pause" => {
+                let state = app.state::<AppState>();
+                state.set_paused(app, !state.paused());
+            }
+            "quit" => crate::quit(app),
+            _ => {}
         })
         .build(app)?;
     app.manage(Tray { status, pause, icon });

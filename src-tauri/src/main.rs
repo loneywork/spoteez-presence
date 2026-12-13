@@ -83,6 +83,9 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(window::UiProcess::default())
         .setup(move |app| {
+            // Только строка меню, без Dock (как и LSUIElement в Info.plist); окно — отдельный процесс.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let paths = app.path();
             let state = AppState::new(paths.app_config_dir()?, paths.app_cache_dir()?);
             app.manage(state);
@@ -106,6 +109,11 @@ fn main() {
         .expect("failed to build app");
 
     app.run(|_app, event| {
+        // Повторный запуск из Finder/Launchpad: LaunchServices не стартует второй процесс, а шлёт reopen.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = event {
+            show_window(_app);
+        }
         if let RunEvent::ExitRequested { code: None, api, .. } = event {
             api.prevent_exit();
         }
