@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="64" height="64">
+  <defs>
+    <mask id="face">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <g transform="translate(0 -44)">
+      <g fill="none" stroke="#000" stroke-width="84" stroke-linecap="round">
+        <path d="M300 460 Q380 360 460 460"/>
+        <path d="M564 460 Q644 360 724 460"/>
+      </g>
+      <path d="M262 556 Q512 610 762 556 Q740 820 512 828 Q284 820 262 556 Z" fill="#000"/>
+      <path d="M364 578 L452 588 L412 690 Z" fill="#fff"/>
+      <path d="M572 588 L660 578 L612 690 Z" fill="#fff"/>
+      </g>
+    </mask>
+  </defs>
+  <circle cx="512" cy="512" r="470" fill="#000" mask="url(#face)"/>
+</svg>

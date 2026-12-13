@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SpoTEEZ Presence</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app" data-screen="">
+    <!-- Привязка: приветствие и кнопка -->
+    <section class="screen" id="screen-unpaired" hidden>
+      <header class="brand">
+        <img class="mark" src="teez.svg" alt="" width="32" height="32">
+        <span class="brand-name">SpoTEEZ Presence</span>
+      </header>
+      <div class="body">
+        <h1 data-i18n="welcome_title"></h1>
+        <p class="lead" data-i18n="welcome_text"></p>
+        <ol class="steps">
+          <li><span class="num">1</span><span data-i18n="step1"></span></li>
+          <li><span class="num">2</span><span data-i18n="step2"></span></li>
+          <li><span class="num">3</span><span data-i18n="step3"></span></li>
+        </ol>
+      </div>
+      <div class="actions">
+        <p class="notice notice-error" id="pair-error" role="alert" hidden></p>
+        <button class="btn btn-primary" id="btn-pair" type="button">
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 3.3 2.9 10.2c-1.2.5-1.2 1.2 0 1.6l4.6 1.4 1.8 5.4c.2.6.4.8.8.8.4 0 .6-.2.9-.5l2.2-2.1 4.6 3.4c.8.5 1.4.2 1.6-.8l3-14.2c.3-1.3-.5-1.9-1.7-1.4ZM9 13.2l9.3-5.9c.4-.3.8-.1.5.2l-7.8 7.1-.3 3.3L9 13.2Z"/></svg>
+          <span data-i18n="connect"></span>
+        </button>
+      </div>
+      <footer class="foot">
+        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button>
+      </footer>
+    </section>
+
+    <!-- Привязка: код и ожидание -->
+    <section class="screen" id="screen-pairing" hidden>
+      <header class="brand">
+        <img class="mark" src="teez.svg" alt="" width="32" height="32">
+        <span class="brand-name">SpoTEEZ Presence</span>
+      </header>
+      <div class="body">
+        <h1 data-i18n="pairing_title"></h1>
+        <p class="lead" data-i18n="pairing_text"></p>
+        <div class="code-box">
+          <span class="label" data-i18n="code"></span>
+          <output class="code" id="pair-code"></output>
+        </div>
+        <div class="waiting">
+          <span class="pulse" aria-hidden="true"></span>
+          <p id="pair-status" data-i18n="waiting"></p>
+          <p class="countdown" id="pair-countdown"></p>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn btn-secondary" id="btn-reopen" type="button" data-i18n="reopen"></button>
+        <button class="btn btn-ghost" id="btn-cancel" type="button" data-i18n="cancel"></button>
+      </div>
+      <footer class="foot">
+        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button>
+      </footer>
+    </section>
+
+    <!-- Подключено -->
+    <section class="screen" id="screen-paired" hidden>
+      <header class="account">
+        <span class="avatar" id="avatar" aria-hidden="true"></span>
+        <div class="who">
+          <p class="who-name" id="user-name"></p>
+          <p class="who-handle" id="user-handle"></p>
+        </div>
+        <img class="mark mark-small" src="teez.svg" alt="" width="24" height="24">
+      </header>
+
+      <div class="body">
+        <span class="label" data-i18n="now"></span>
+        <div class="now" id="now" data-state="idle">
+          <div class="game-art" id="game-art" aria-hidden="true">
+            <img id="game-icon" alt="" width="48" height="48" hidden>
+            <span id="game-letter"></span>
+          </div>
+          <div class="now-text" role="status" aria-live="polite">
+            <p class="now-title" id="now-title"></p>
+            <p class="now-sub" id="now-sub"></p>
+          </div>
+        </div>
+        <p class="notice notice-warn" id="net-error" data-i18n="net_error" hidden></p>
+        <p class="notice notice-muted" id="groups-off" data-i18n="groups_off" hidden></p>
+
+        <ul class="settings">
+          <li>
+            <label class="row" for="tg-autostart">
+              <span class="row-text"><span data-i18n="autostart"></span></span>
+              <input class="switch" type="checkbox" id="tg-autostart">
+            </label>
+          </li>
+          <li>
+            <label class="row" for="tg-pause">
+              <span class="row-text">
+                <span data-i18n="pause"></span>
+                <span class="row-sub" data-i18n="pause_sub"></span>
+              </span>
+              <input class="switch" type="checkbox" id="tg-pause">
+            </label>
+          </li>
+          <li class="unlink" id="unlink" data-confirm="false">
+            <button class="row link-danger" id="btn-unlink" type="button" data-i18n="unlink"></button>
+            <div class="confirm" id="unlink-confirm">
+              <p class="confirm-text" data-i18n="unlink_confirm"></p>
+              <p class="notice notice-error" id="unlink-error" hidden></p>
+              <div class="confirm-actions">
+                <button class="btn btn-danger btn-small" id="btn-unlink-yes" type="button" data-i18n="unlink_yes"></button>
+                <button class="btn btn-ghost btn-small" id="btn-unlink-no" type="button" data-i18n="cancel"></button>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </div>
+      <footer class="foot">
+        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button>
+      </footer>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

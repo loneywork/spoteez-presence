@@ -1,0 +1,292 @@
+"use strict";
+
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+// Команды выполняет процесс ядра; окно — отдельный процесс, см. src-tauri/src/window.rs.
+const call = (cmd, args = {}) => invoke("rpc", { cmd, args });
+
+const STRINGS = {
+  ru: {
+    welcome_title: "Покажите друзьям, во что вы играете",
+    welcome_text: "Программа замечает запущенную игру и передаёт её @SpoTEEZbot — в чатах рядом с музыкой появится «играет в…».",
+    step1: "Нажмите кнопку — откроется Telegram",
+    step2: "Подтвердите компьютер в боте",
+    step3: "Запускайте игры, остальное программа сделает сама",
+    connect: "Подключить через Telegram",
+    docs: "Инструкция",
+    pairing_title: "Подтвердите в Telegram",
+    pairing_text: "Мы открыли чат с @SpoTEEZbot. Нажмите там «Подключить» и проверьте, что код совпадает.",
+    code: "Код",
+    waiting: "Ждём подтверждения…",
+    waiting_net: "Нет связи с сервером, пробуем ещё",
+    reopen: "Открыть Telegram ещё раз",
+    cancel: "Отмена",
+    now: "Сейчас",
+    nothing: "Ничего не запущено",
+    nothing_sub: "Запустите игру — она появится здесь",
+    loading: "Загружаем каталог игр…",
+    loading_sub: "Это нужно один раз",
+    paused_sub: "Пауза — бот не видит игру",
+    playing_for: "В игре {t}",
+    just_started: "Только что запущена",
+    net_error: "Нет связи с сервером. Статус обновится, как только связь вернётся.",
+    groups_off: "Показ в группах выключен в настройках бота.",
+    autostart: "Запускать при входе в систему",
+    pause: "Пауза",
+    pause_sub: "Не сообщать боту об играх",
+    unlink: "Отвязать компьютер",
+    unlink_confirm: "Бот перестанет видеть игры с этого компьютера. Подключить снова можно в любой момент.",
+    unlink_yes: "Отвязать",
+    err_rejected: "Подключение отменено в Telegram.",
+    err_expired: "Код истёк. Нажмите кнопку, чтобы получить новый.",
+    err_network: "Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.",
+    err_rate_limited: "Слишком много попыток. Попробуйте через {s} с.",
+    err_server: "Сервер ответил ошибкой. Попробуйте позже.",
+    err_unlink: "Не получилось отвязать: нет связи с сервером.",
+    h: "ч",
+    min: "мин",
+  },
+  en: {
+    welcome_title: "Show friends what you're playing",
+    welcome_text: "The app notices the game you launch and tells @SpoTEEZbot, so your chats show “playing …” next to your music.",
+    step1: "Press the button — Telegram opens",
+    step2: "Confirm this computer in the bot",
+    step3: "Play — the app takes care of the rest",
+    connect: "Connect with Telegram",
+    docs: "How it works",
+    pairing_title: "Confirm in Telegram",
+    pairing_text: "We opened a chat with @SpoTEEZbot. Press “Connect” there and check that the code matches.",
+    code: "Code",
+    waiting: "Waiting for confirmation…",
+    waiting_net: "Can't reach the server, retrying",
+    reopen: "Open Telegram again",
+    cancel: "Cancel",
+    now: "Now",
+    nothing: "Nothing running",
+    nothing_sub: "Launch a game and it shows up here",
+    loading: "Loading the game list…",
+    loading_sub: "This happens once",
+    paused_sub: "Paused — the bot can't see it",
+    playing_for: "Playing for {t}",
+    just_started: "Just started",
+    net_error: "Can't reach the server. Your status updates once the connection is back.",
+    groups_off: "Showing in groups is turned off in the bot settings.",
+    autostart: "Start when I sign in",
+    pause: "Pause",
+    pause_sub: "Don't tell the bot about games",
+    unlink: "Disconnect this computer",
+    unlink_confirm: "The bot will stop seeing games from this computer. You can connect again any time.",
+    unlink_yes: "Disconnect",
+    err_rejected: "Connection was cancelled in Telegram.",
+    err_expired: "The code expired. Press the button to get a new one.",
+    err_network: "Can't reach the server. Check your connection and try again.",
+    err_rate_limited: "Too many attempts. Try again in {s} s.",
+    err_server: "The server returned an error. Try again later.",
+    err_unlink: "Couldn't disconnect: the server is unreachable.",
+    h: "h",
+    min: "min",
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+let S = STRINGS.en;
+let state = null;
+let screen = "";
+let gameKey = "";
+let ticker = 0;
+let lang = "";
+
+function t(key, vars) {
+  let s = S[key] ?? key;
+  for (const [k, v] of Object.entries(vars || {})) s = s.replace(`{${k}}`, v);
+  return s;
+}
+
+function applyLang(lang) {
+  S = STRINGS[lang] || STRINGS.en;
+  document.documentElement.lang = lang;
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+}
+
+function elapsed(startedAt) {
+  const mins = Math.floor((Date.now() / 1000 - startedAt) / 60);
+  if (mins < 1) return null;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m} ${S.min}`;
+  return `${h} ${S.h} ${String(m).padStart(2, "0")} ${S.min}`;
+}
+
+function showScreen(name) {
+  if (name === screen) return;
+  screen = name;
+  document.getElementById("app").dataset.screen = name;
+  for (const el of document.querySelectorAll(".screen")) {
+    const on = el.id === `screen-${name}`;
+    el.hidden = !on;
+    el.classList.toggle("enter", on);
+  }
+  $("unlink").dataset.confirm = "false";
+  $("unlink-error").hidden = true;
+}
+
+function renderUnpaired(s) {
+  const err = $("pair-error");
+  if (s.pair_error) {
+    err.textContent = t(`err_${s.pair_error}`, { s: s.retry_after ?? 30 });
+    err.hidden = false;
+  } else {
+    err.hidden = true;
+  }
+}
+
+function renderPairing(s) {
+  const code = s.pairing.code;
+  $("pair-code").textContent = code.length === 8 ? `${code.slice(0, 4)} ${code.slice(4)}` : code;
+  $("pair-status").textContent = s.pairing.net_error ? t("waiting_net") : t("waiting");
+  document.querySelector(".waiting").classList.toggle("trouble", s.pairing.net_error);
+  tickPairing();
+}
+
+function tickPairing() {
+  if (!state || !state.pairing) return;
+  const left = Math.max(0, Math.round((state.pairing.expires_at - Date.now()) / 1000));
+  $("pair-countdown").textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
+
+function renderPaired(s) {
+  const u = s.user || { first_name: "", username: null };
+  $("user-name").textContent = u.first_name;
+  $("user-handle").textContent = u.username ? `@${u.username}` : "";
+  $("avatar").textContent = (u.first_name || u.username || "?").trim().charAt(0).toUpperCase();
+
+  const now = $("now");
+  const g = s.game;
+  const kind = !s.catalog_ready && !g ? "loading" : !g ? "idle" : s.paused ? "paused" : "playing";
+  const key = `${kind}:${g ? g.id + ":" + g.started_at : ""}`;
+  if (key !== gameKey) {
+    if (gameKey) {
+      now.classList.remove("swap");
+      void now.offsetWidth;
+      now.classList.add("swap");
+    }
+    gameKey = key;
+    now.dataset.state = kind;
+    const icon = $("game-icon");
+    const letter = $("game-letter");
+    if (g) {
+      $("now-title").textContent = g.name;
+      letter.textContent = g.name.trim().charAt(0).toUpperCase();
+      if (g.icon_hash) {
+        icon.hidden = false;
+        icon.onerror = () => { icon.hidden = true; };
+        icon.src = `https://cdn.discordapp.com/app-icons/${encodeURIComponent(g.id)}/${encodeURIComponent(g.icon_hash)}.png?size=96`;
+      } else {
+        icon.hidden = true;
+        icon.removeAttribute("src");
+      }
+    } else {
+      icon.hidden = true;
+      icon.removeAttribute("src");
+      letter.textContent = "";
+      $("now-title").textContent = kind === "loading" ? t("loading") : t("nothing");
+    }
+  }
+  tickPaired();
+
+  $("net-error").hidden = !s.net_error;
+  $("groups-off").hidden = s.show_in_groups;
+  $("tg-pause").checked = s.paused;
+}
+
+function tickPaired() {
+  if (!state || screen !== "paired") return;
+  const g = state.game;
+  const sub = $("now-sub");
+  if (!g) sub.textContent = !state.catalog_ready ? t("loading_sub") : t("nothing_sub");
+  else if (state.paused) sub.textContent = t("paused_sub");
+  else {
+    const e = elapsed(g.started_at);
+    sub.textContent = e ? t("playing_for", { t: e }) : t("just_started");
+  }
+}
+
+function render(s) {
+  state = s;
+  if (lang !== s.lang) {
+    lang = s.lang;
+    applyLang(lang);
+  }
+  for (const el of document.querySelectorAll(".version")) el.textContent = `v${s.version}`;
+  showScreen(s.phase);
+  if (s.phase === "unpaired") renderUnpaired(s);
+  else if (s.phase === "pairing") renderPairing(s);
+  else renderPaired(s);
+
+  clearInterval(ticker);
+  if (s.phase === "pairing") ticker = setInterval(tickPairing, 1000);
+  else if (s.phase === "paired" && s.game) ticker = setInterval(tickPaired, 15000);
+}
+
+async function busy(button, fn) {
+  if (button.disabled) return;
+  button.disabled = true;
+  button.classList.add("busy");
+  try {
+    await fn();
+  } finally {
+    button.disabled = false;
+    button.classList.remove("busy");
+  }
+}
+
+function bind() {
+  $("btn-pair").addEventListener("click", (e) => busy(e.currentTarget, () => call("start_pairing")));
+  $("btn-reopen").addEventListener("click", () => call("open_pair_link"));
+  $("btn-cancel").addEventListener("click", () => call("cancel_pairing"));
+  for (const el of document.querySelectorAll("[data-docs]")) el.addEventListener("click", () => call("open_docs"));
+
+  $("tg-pause").addEventListener("change", (e) => call("set_paused", { paused: e.currentTarget.checked }));
+  $("tg-autostart").addEventListener("change", async (e) => {
+    const box = e.currentTarget;
+    box.disabled = true;
+    try {
+      box.checked = await call("set_autostart", { enabled: box.checked });
+    } catch {
+      box.checked = !box.checked;
+    } finally {
+      box.disabled = false;
+    }
+  });
+
+  $("btn-unlink").addEventListener("click", () => {
+    $("unlink").dataset.confirm = "true";
+    $("unlink-error").hidden = true;
+  });
+  $("btn-unlink-no").addEventListener("click", () => { $("unlink").dataset.confirm = "false"; });
+  $("btn-unlink-yes").addEventListener("click", (e) =>
+    busy(e.currentTarget, async () => {
+      try {
+        await call("unlink");
+      } catch {
+        $("unlink-error").textContent = t("err_unlink");
+        $("unlink-error").hidden = false;
+      }
+    }),
+  );
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("unlink").dataset.confirm === "true") $("unlink").dataset.confirm = "false";
+  });
+  document.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+
+async function main() {
+  bind();
+  await listen("state", (e) => render(e.payload));
+  render(await call("get_state"));
+  $("tg-autostart").checked = await call("get_autostart");
+  requestAnimationFrame(() => invoke("window_ready"));
+}
+
+main();

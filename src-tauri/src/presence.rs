@@ -1,0 +1,405 @@
+//! Цикл присутствия: опрос процессов, пульс (PROTOCOL.md §2), фоновое обновление каталога.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{sleep_until, timeout, Instant};
+
+use crate::api::{ApiError, HeartbeatGame};
+use crate::catalog::{CatalogStore, Matcher, Platform, Refresh};
+use crate::detect::Detector;
+use crate::state::AppState;
+
+pub const SCAN_EVERY: Duration = Duration::from_secs(15);
+const CATALOG_CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+const DEFAULT_INTERVAL: u64 = 30;
+const BACKOFF_CAP_SECS: u64 = 60;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Playing {
+    pub id: String,
+    pub name: String,
+    pub icon_hash: Option<String>,
+    pub started_at: u64,
+}
+
+impl Playing {
+    fn same(&self, other: &Playing) -> bool {
+        self.id == other.id && self.started_at == other.started_at
+    }
+}
+
+fn same(a: Option<&Playing>, b: Option<&Playing>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.same(b),
+        _ => false,
+    }
+}
+
+/// Когда и что отправлять. Без ввода-вывода, чтобы логику можно было проверить тестами.
+#[derive(Debug)]
+pub struct Planner {
+    /// То, что сервер знает после последнего успешного пульса.
+    reported: Option<Playing>,
+    last_ok: Option<Instant>,
+    interval: Duration,
+    retry_at: Option<Instant>,
+    failures: u32,
+}
+
+impl Default for Planner {
+    fn default() -> Self {
+        Planner {
+            reported: None,
+            last_ok: None,
+            interval: Duration::from_secs(DEFAULT_INTERVAL),
+            retry_at: None,
+            failures: 0,
+        }
+    }
+}
+
+impl Planner {
+    fn pending(&self, want: Option<&Playing>) -> bool {
+        !same(want, self.reported.as_ref()) || want.is_some()
+    }
+
+    /// `Some(x)` — отправить пульс `x` (`None` внутри — «ничего не запущено»).
+    pub fn decide(&self, now: Instant, want: Option<&Playing>) -> Option<Option<Playing>> {
+        if !self.pending(want) {
+            return None;
+        }
+        if self.retry_at.is_some_and(|t| now < t) {
+            return None;
+        }
+        if !same(want, self.reported.as_ref()) {
+            return Some(want.cloned());
+        }
+        let due = self.last_ok.is_none_or(|t| now >= t + self.interval);
+        due.then(|| want.cloned())
+    }
+
+    /// Ближайший момент, когда `decide` может вернуть отправку.
+    pub fn next_due(&self, now: Instant, want: Option<&Playing>) -> Option<Instant> {
+        if !self.pending(want) {
+            return None;
+        }
+        if let Some(t) = self.retry_at.filter(|t| *t > now) {
+            return Some(t);
+        }
+        if !same(want, self.reported.as_ref()) {
+            return Some(now);
+        }
+        Some(self.last_ok.map_or(now, |t| t + self.interval))
+    }
+
+    pub fn on_success(&mut self, now: Instant, sent: Option<Playing>, interval_secs: u64) {
+        self.reported = sent;
+        self.last_ok = Some(now);
+        self.interval = Duration::from_secs(interval_secs.clamp(5, 300));
+        self.retry_at = None;
+        self.failures = 0;
+    }
+
+    pub fn on_failure(&mut self, now: Instant, retry_after: Option<u64>) {
+        self.failures += 1;
+        let backoff = 5u64.saturating_mul(1 << (self.failures - 1).min(6)).min(BACKOFF_CAP_SECS);
+        let secs = retry_after.map_or(backoff, |s| s.clamp(1, 600));
+        self.retry_at = Some(now + Duration::from_secs(secs));
+    }
+
+    /// Есть неотправленный пульс после ошибки сети.
+    pub fn failing(&self, want: Option<&Playing>) -> bool {
+        self.failures > 0 && self.pending(want)
+    }
+
+    pub fn reported(&self) -> Option<&Playing> {
+        self.reported.as_ref()
+    }
+}
+
+pub enum Cmd {
+    Pause(bool),
+    Catalog(Arc<Matcher>),
+    /// Выход из программы: один `null`, если сервер считает, что игра идёт.
+    Shutdown(oneshot::Sender<()>),
+}
+
+pub struct PresenceHandle {
+    pub tx: mpsc::UnboundedSender<Cmd>,
+    tasks: [tauri::async_runtime::JoinHandle<()>; 2],
+}
+
+impl PresenceHandle {
+    pub fn stop(self) {
+        for t in self.tasks {
+            t.abort();
+        }
+    }
+}
+
+pub fn start(app: &AppHandle, token: String, paused: bool) -> PresenceHandle {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let main = tauri::async_runtime::spawn(run(app.clone(), token, paused, rx));
+    let catalog = tauri::async_runtime::spawn(catalog_task(app.clone(), tx.clone()));
+    PresenceHandle {
+        tx,
+        tasks: [main, catalog],
+    }
+}
+
+async fn catalog_task(app: AppHandle, tx: mpsc::UnboundedSender<Cmd>) {
+    let state = app.state::<AppState>();
+    let mut store = CatalogStore::new(state.cache_dir.clone());
+    let cached = tauri::async_runtime::spawn_blocking({
+        let dir = state.cache_dir.clone();
+        move || CatalogStore::new(dir).load_cached().map(|c| Matcher::new(&c, Platform::current()))
+    })
+    .await
+    .ok()
+    .flatten();
+    let mut have = cached.is_some();
+    if let Some(m) = cached {
+        log::info!("catalog: {} games from cache", m.len());
+        let _ = tx.send(Cmd::Catalog(Arc::new(m)));
+        trim_heap();
+    }
+    loop {
+        if store.is_due(have) {
+            match store.refresh(&state.api, have).await {
+                Ok(Refresh::Updated(c)) => {
+                    let m = Matcher::new(&c, Platform::current());
+                    log::info!("catalog: updated {} ({} games for this OS)", c.version, m.len());
+                    drop(c);
+                    have = true;
+                    let _ = tx.send(Cmd::Catalog(Arc::new(m)));
+                    trim_heap();
+                }
+                Ok(Refresh::NotModified) => log::info!("catalog: not modified"),
+                Err(e) => log::warn!("catalog: {e}"),
+            }
+        }
+        tokio::time::sleep(if have { CATALOG_CHECK_EVERY } else { Duration::from_secs(60) }).await;
+    }
+}
+
+/// glibc не возвращает освобождённую после разбора каталога память сама.
+fn trim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+async fn run(app: AppHandle, token: String, mut paused: bool, mut rx: mpsc::UnboundedReceiver<Cmd>) {
+    let state = app.state::<AppState>();
+    let api = state.api.clone();
+    let self_pid = std::process::id();
+    let mut detector: Option<Detector> = None;
+    let mut matcher: Option<Arc<Matcher>> = None;
+    let mut planner = Planner::default();
+    let mut detected: Option<Playing> = None;
+    let mut next_scan = Instant::now();
+
+    loop {
+        let now = Instant::now();
+        if let Some(m) = matcher.as_ref().filter(|_| now >= next_scan) {
+            let d = detector.get_or_insert_with(Detector::new);
+            let procs = d.processes();
+            let found = m.detect(&procs, self_pid).map(|d| Playing {
+                id: d.game.id.clone(),
+                name: d.game.name.clone(),
+                icon_hash: d.game.icon_hash.clone(),
+                started_at: d.started_at,
+            });
+            if !same(found.as_ref(), detected.as_ref()) {
+                log::info!("detected: {:?}", found.as_ref().map(|g| &g.name));
+            }
+            detected = found;
+            next_scan = now + SCAN_EVERY;
+        }
+
+        let want = if paused { None } else { detected.clone() };
+        if let Some(send) = planner.decide(now, want.as_ref()) {
+            let game = send.as_ref().map(|g| HeartbeatGame {
+                id: &g.id,
+                name: &g.name,
+                icon_hash: g.icon_hash.as_deref(),
+            });
+            match api.heartbeat(&token, game, send.as_ref().map(|g| g.started_at)).await {
+                Ok(interval) => {
+                    log::info!("heartbeat ok: {:?}", send.as_ref().map(|g| &g.name));
+                    planner.on_success(Instant::now(), send, interval);
+                }
+                Err(ApiError::Unauthorized) => {
+                    log::warn!("heartbeat: token revoked");
+                    state.forget_device(&app);
+                    return;
+                }
+                Err(e) => {
+                    let retry = match e {
+                        ApiError::RateLimited(s) => Some(s),
+                        _ => None,
+                    };
+                    log::warn!("heartbeat failed: {e}");
+                    planner.on_failure(Instant::now(), retry);
+                }
+            }
+        }
+
+        state.set_presence(&app, detected.clone(), planner.failing(want.as_ref()), matcher.is_some());
+
+        let now = Instant::now();
+        let mut wake = if matcher.is_some() { next_scan } else { now + Duration::from_secs(3600) };
+        if let Some(t) = planner.next_due(now, want.as_ref()) {
+            wake = wake.min(t);
+        }
+        tokio::select! {
+            _ = sleep_until(wake) => {}
+            cmd = rx.recv() => match cmd {
+                None => return,
+                Some(Cmd::Pause(p)) => paused = p,
+                Some(Cmd::Catalog(m)) => {
+                    matcher = Some(m);
+                    next_scan = Instant::now();
+                }
+                Some(Cmd::Shutdown(done)) => {
+                    if planner.reported().is_some() {
+                        let _ = timeout(Duration::from_secs(3), api.heartbeat(&token, None, None)).await;
+                    }
+                    let _ = done.send(());
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn g(id: &str, started: u64) -> Playing {
+        Playing {
+            id: id.into(),
+            name: id.to_uppercase(),
+            icon_hash: None,
+            started_at: started,
+        }
+    }
+
+    fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
+    #[test]
+    fn nothing_running_sends_nothing() {
+        let p = Planner::default();
+        let t = Instant::now();
+        assert_eq!(p.decide(t, None), None);
+        assert_eq!(p.next_due(t, None), None);
+    }
+
+    #[test]
+    fn game_start_is_sent_immediately_then_every_interval() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        let cs = g("cs", 100);
+        assert_eq!(p.decide(t0, Some(&cs)), Some(Some(cs.clone())));
+        p.on_success(t0, Some(cs.clone()), 30);
+        assert_eq!(p.decide(t0 + secs(15), Some(&cs)), None);
+        assert_eq!(p.next_due(t0 + secs(15), Some(&cs)), Some(t0 + secs(30)));
+        assert_eq!(p.decide(t0 + secs(30), Some(&cs)), Some(Some(cs.clone())));
+    }
+
+    #[test]
+    fn server_interval_is_respected() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        let cs = g("cs", 100);
+        p.on_success(t0, Some(cs.clone()), 60);
+        assert_eq!(p.decide(t0 + secs(45), Some(&cs)), None);
+        assert!(p.decide(t0 + secs(60), Some(&cs)).is_some());
+        p.on_success(t0, Some(cs.clone()), 0);
+        assert_eq!(p.next_due(t0, Some(&cs)), Some(t0 + secs(5)), "interval is clamped");
+    }
+
+    #[test]
+    fn closing_game_sends_single_null() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        p.on_success(t0, Some(g("cs", 100)), 30);
+        let t1 = t0 + secs(5);
+        assert_eq!(p.decide(t1, None), Some(None));
+        p.on_success(t1, None, 30);
+        assert_eq!(p.decide(t1 + secs(100), None), None);
+        assert_eq!(p.next_due(t1 + secs(100), None), None);
+    }
+
+    #[test]
+    fn switching_or_restarting_game_is_sent_immediately() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        p.on_success(t0, Some(g("cs", 100)), 30);
+        let dota = g("dota", 150);
+        assert_eq!(p.decide(t0 + secs(1), Some(&dota)), Some(Some(dota)));
+        let restarted = g("cs", 200);
+        assert_eq!(p.decide(t0 + secs(1), Some(&restarted)), Some(Some(restarted)));
+    }
+
+    #[test]
+    fn network_errors_back_off_exponentially_and_recover() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        let cs = g("cs", 100);
+        p.on_failure(t0, None);
+        assert!(p.failing(Some(&cs)));
+        assert_eq!(p.decide(t0 + secs(4), Some(&cs)), None);
+        assert_eq!(p.next_due(t0, Some(&cs)), Some(t0 + secs(5)));
+        assert!(p.decide(t0 + secs(5), Some(&cs)).is_some());
+        let delays: Vec<u64> = (0..6)
+            .map(|_| {
+                p.on_failure(t0, None);
+                (p.retry_at.unwrap() - t0).as_secs()
+            })
+            .collect();
+        assert_eq!(delays, vec![10, 20, 40, 60, 60, 60]);
+        p.on_success(t0 + secs(70), Some(cs.clone()), 30);
+        assert!(!p.failing(Some(&cs)));
+        assert_eq!(p.decide(t0 + secs(71), Some(&cs)), None);
+    }
+
+    #[test]
+    fn rate_limit_retry_after_is_used() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        p.on_failure(t0, Some(42));
+        assert_eq!(p.next_due(t0, Some(&g("cs", 1))), Some(t0 + secs(42)));
+    }
+
+    #[test]
+    fn failed_null_is_retried() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        p.on_success(t0, Some(g("cs", 100)), 30);
+        p.on_failure(t0 + secs(1), None);
+        assert_eq!(p.decide(t0 + secs(2), None), None);
+        assert_eq!(p.decide(t0 + secs(6), None), Some(None));
+        p.on_success(t0 + secs(6), None, 30);
+        assert_eq!(p.decide(t0 + secs(60), None), None);
+    }
+
+    #[test]
+    fn idle_failure_without_report_does_not_keep_retrying() {
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        p.on_failure(t0, None);
+        assert!(!p.failing(None));
+        assert_eq!(p.next_due(t0, None), None);
+        assert_eq!(p.decide(t0 + secs(100), None), None);
+    }
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SpoTEEZ Presence",
+  "mainBinaryName": "spoteez-presence",
+  "version": "../package.json",
+  "identifier": "cc.spoteez.presence",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; style-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Shows the game you are playing in SpoTEEZ",
+    "longDescription": "Tray app that tells @SpoTEEZbot which game is running on this computer.",
+    "publisher": "SpoTEEZ",
+    "homepage": "https://spoteez.cc/docs/presence",
+    "copyright": "© 2026 SpoTEEZ",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": { "depends": ["libwebkit2gtk-4.1-0", "libayatana-appindicator3-1"] },
+      "rpm": { "depends": ["webkit2gtk4.1", "libayatana-appindicator-gtk3"] }
+    }
+  }
+}
