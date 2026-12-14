@@ -41,6 +41,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STEAM_KEY = r"Software\Valve\Steam"
 SHELL_FOLDERS = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
 CDP_PORT = 9339
+WEBVIEW_POLICY = r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
 IS_WIN = os.name == "nt"
 
 results = []
@@ -229,7 +230,24 @@ class Host:
         self.roaming, self.local = roaming, local
         log(f"profile isolated: {roaming}, {local}")
 
+    def webview_cdp_policy(self, exe_name):
+        """WebView2 150+ у повышенного процесса (раннер GitHub) игнорирует переменную окружения;
+        политика HKLM учитывается (tauri-apps/wry#1782). Без прав администратора — пропуск."""
+        import winreg
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, WEBVIEW_POLICY, 0, winreg.KEY_SET_VALUE) as k:
+                winreg.SetValueEx(k, exe_name, 0, winreg.REG_SZ, f"--remote-debugging-port={CDP_PORT}")
+            self.policy_value = exe_name
+            log(f"  WebView2 policy: HKLM\\{WEBVIEW_POLICY}\\{exe_name}")
+        except PermissionError:
+            pass
+
     def restore(self):
+        if getattr(self, "policy_value", None):
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, WEBVIEW_POLICY, 0, winreg.KEY_SET_VALUE) as k:
+                winreg.DeleteValue(k, self.policy_value)
+            self.policy_value = None
         if self.shell_backup:
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SHELL_FOLDERS, 0, winreg.KEY_SET_VALUE) as k:
@@ -317,15 +335,19 @@ class Page:
     def __init__(self, port):
         import websocket  # pip install websocket-client
 
+        seen = []
+
         def target():
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=2) as r:
-                    pages = [t for t in json.load(r) if t.get("type") == "page" and "index.html" in t.get("url", "")
-                             or t.get("type") == "page" and "tauri.localhost" in t.get("url", "")]
-                    return pages[0] if pages else None
+                    targets = json.load(r)
             except OSError:
                 return None
-        t = wait(target, 30, "WebView2 DevTools endpoint")
+            seen[:] = [(t.get("type"), t.get("url")) for t in targets]
+            pages = [t for t in targets if t.get("type") == "page" and "tauri.localhost" in t.get("url", "")]
+            return pages[0] if pages else None
+        t = wait_soft(target, 30)
+        check(t, f"WebView2 DevTools endpoint on :{port}, targets seen: {seen}")
         self.ws = websocket.create_connection(t["webSocketDebuggerUrl"], timeout=10, suppress_origin=True)
         self.n = 0
 
@@ -563,6 +585,8 @@ class E2E:
                       f"{d} exists — use --isolate (CI) or --force")
                 shutil.rmtree(d, ignore_errors=True)
             self.host.reg_delete(STEAM_KEY, "RunningAppID")
+            if self.ui:
+                self.host.webview_cdp_policy(self.exe.name)
             step("core --hidden starts without window", self.s_start_hidden)
             if self.ui:
                 step("second launch opens the window (single instance)", self.s_second_instance_opens_window)
