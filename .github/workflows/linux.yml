@@ -114,7 +114,7 @@ jobs:
           ls /usr/share/applications/ | grep -i spoteez
           ! ldd /usr/bin/spoteez-presence | grep 'not found'
           xvfb-run -a dbus-run-session -- python3 tools/ci_smoke_linux.py --bin /usr/bin/spoteez-presence --quick
-          sudo apt-get remove -y spoteez-presence
+          sudo apt-get remove -y spo-teez-presence  # имя пакета = kebab-case от productName
           test ! -e /usr/bin/spoteez-presence
 
       - uses: actions/upload-artifact@v4
@@ -146,7 +146,7 @@ jobs:
       - name: Install .rpm
         run: |
           dnf -y install --setopt=install_weak_deps=False ./dist/*.rpm python3 xorg-x11-server-Xvfb xvfb-run dbus-daemon
-          rpm -qi spoteez-presence
+          rpm -qi spo-teez-presence
           ! ldd /usr/bin/spoteez-presence | grep 'not found'
 
       - name: Smoke test the installed binary
@@ -154,5 +154,5 @@ jobs:
 
       - name: Remove
         run: |
-          dnf -y remove spoteez-presence
+          dnf -y remove spo-teez-presence
           test ! -e /usr/bin/spoteez-presence
