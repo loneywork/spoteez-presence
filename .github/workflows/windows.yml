@@ -2,9 +2,21 @@ name: Windows
 
 on:
   push:
-    paths-ignore: ["**.md", "docs/**"]
+    paths-ignore: &ignore
+      - "**.md"
+      - "docs/**"
+      - "tools/*linux*"
+      - "tools/*macos*"
+      - "tools/docker/**"
+      - "src-tauri/src/detect/linux.rs"
+      - "src-tauri/src/detect/macos.rs"
+      - "src-tauri/src/linux_tray.rs"
+      - "src-tauri/Info.plist"
+      - "src-tauri/tauri.macos.conf.json"
+      - ".github/workflows/linux.yml"
+      - ".github/workflows/macos.yml"
   pull_request:
-    paths-ignore: ["**.md", "docs/**"]
+    paths-ignore: *ignore
   workflow_dispatch:
 
 permissions:
@@ -12,7 +24,7 @@ permissions:
 
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
