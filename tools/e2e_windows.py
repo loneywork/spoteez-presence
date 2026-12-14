@@ -88,6 +88,26 @@ def step(name, fn, *a):
 
 # ---- мок ------------------------------------------------------------------------------------
 
+def mock_args(argv):
+    """Аргументы мока его собственным парсером (со всеми текущими умолчаниями), без запуска сервера."""
+    class Got(Exception):
+        pass
+
+    orig = argparse.ArgumentParser.parse_args
+
+    def grab(self, *_a, **_kw):
+        raise Got(orig(self, argv))
+
+    argparse.ArgumentParser.parse_args = grab
+    try:
+        mock_server.main()
+    except Got as g:
+        return g.args[0]
+    finally:
+        argparse.ArgumentParser.parse_args = orig
+    raise RuntimeError("mock_server.main() did not parse arguments")
+
+
 class MockRunner:
     def __init__(self, port):
         catalog = copy.deepcopy(mock_server.MINI_CATALOG)
@@ -96,9 +116,7 @@ class MockRunner:
             if g["id"] in steam:
                 g["steam"] = steam[g["id"]]
         mock_server.MINI_CATALOG = catalog
-        args = argparse.Namespace(host="127.0.0.1", port=port, approve_after=3.0, reject=False, expires=600,
-                                  interval=5, games="mini", first_name="Вася", username="vasya",
-                                  groups_off=False, verbose=False)
+        args = mock_args(["--port", str(port), "--approve-after", "3", "--interval", "5"])
         self.mock = mock_server.Mock(args)
         mock_server.Handler.mock = self.mock
         self.srv = ThreadingHTTPServer(("127.0.0.1", port), mock_server.Handler)
