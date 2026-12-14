@@ -40,7 +40,7 @@ MINI_CATALOG = {
         {"id": "1402418342127472751", "name": "Hades", "icon_hash": "88f408a5a858b71d27091722deedb256",
          "executables": [], "steam": "1145360"},
         {"id": "356875988589740042", "name": "Dota 2", "icon_hash": "6b4b3fa4c83555d3008de69d33a60588",
-         "executables": [{"os": "win32", "name": "dota2.exe"}, {"os": "linux", "name": "teez-dota2"}]},
+         "executables": [{"os": "win32", "name": "dota2.exe"}, {"os": "linux", "name": "teez-dota2"}], "steam": "570"},
         {"id": "1402418491272986635", "name": "Minecraft", "icon_hash": "166fbad351ecdd02d11a3b464748f66b",
          "executables": [{"os": "win32", "name": ">javaw.exe", "arguments": "net.minecraft.client.main.Main"}]},
         {"id": "358422126602223616", "name": "Factorio", "icon_hash": "7624a1d91d9828ed2f2dc3510bbe09e6",

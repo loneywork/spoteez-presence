@@ -132,6 +132,9 @@
   `registry.vdf` учитывается, только пока запущен клиент Steam (`steam`/`steam_osx`), время запуска — когда AppId
   впервые замечен (macOS — mtime файла). Steam на Linux с 2023 года `RunningAppID` не пишет, там рабочий путь —
   `SteamLaunch AppId=`.
+- Windows: если процесс нельзя открыть (другой пользователь, защищённый процесс, античит), путь берётся без
+  дескриптора (NT-путь `\Device\HarddiskVolume…`, сравнивается по суффиксу) или остаётся только имя;
+  время запуска — когда процесс впервые замечен.
 
 Платформы: Windows — записи `win32`; macOS — `darwin` и `win32`; Linux — `linux`, `win32` и `darwin`-записи
 «`>имя` + `arguments`» (Java-игры вроде Minecraft). `win32` на Linux и macOS — игры через Wine/Proton/CrossOver:
