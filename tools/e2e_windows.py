@@ -216,10 +216,10 @@ class Host:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
                 winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, value)
 
-    def reg_get(self, key, name):
+    def reg_get(self, key, name, root=None):
         import winreg
         try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            with winreg.OpenKey(root or winreg.HKEY_CURRENT_USER, key) as k:
                 return winreg.QueryValueEx(k, name)
         except FileNotFoundError:
             return None
@@ -540,6 +540,9 @@ class E2E:
         val = wait(lambda: self.host.reg_get(RUN_KEY, PRODUCT), 10, "Run value")[0]
         log(f"  HKCU\\…\\Run: {val}")
         check(val == f'"{self.exe}" --hidden', f"Run value {val!r}")
+        import winreg
+        check(self.host.reg_get(RUN_KEY, PRODUCT, winreg.HKEY_LOCAL_MACHINE) is None,
+              "autostart must not go to HKLM even when elevated")
         check(self.page.eval("document.getElementById('tg-autostart').checked") is True, "switch on")
         self.page.click("tg-autostart")
         wait(lambda: self.host.reg_get(RUN_KEY, PRODUCT) is None, 10, "Run value removed")

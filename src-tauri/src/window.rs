@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(not(windows))]
 use tauri_plugin_autostart::ManagerExt;
 use tokio::sync::oneshot;
 
@@ -163,7 +164,15 @@ async fn handle(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String
             Ok(Value::Null)
         }
         "unlink" => state.unlink(app).await.map(|_| Value::Null),
+        #[cfg(windows)]
+        "get_autostart" => Ok(crate::autostart_windows::is_enabled(app).into()),
+        #[cfg(windows)]
+        "set_autostart" => crate::autostart_windows::set(app, arg_bool(&args, "enabled")?)
+            .map(Value::from)
+            .map_err(|e| e.to_string()),
+        #[cfg(not(windows))]
         "get_autostart" => Ok(app.autolaunch().is_enabled().unwrap_or(false).into()),
+        #[cfg(not(windows))]
         "set_autostart" => {
             let enabled = arg_bool(&args, "enabled")?;
             // Из образа диска или из копии, которую Gatekeeper запустил во временном каталоге,
