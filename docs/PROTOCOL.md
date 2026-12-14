@@ -129,8 +129,13 @@
   правил по путям. AppId берётся из `SteamLaunch AppId=N` в аргументах (так Steam запускает игры через
   `reaper` на Linux, в том числе Proton) или из платформенного источника (Windows: реестр
   `HKCU\Software\Valve\Steam\RunningAppID`; macOS/Linux: `RunningAppID` в `registry.vdf` Steam).
+  `registry.vdf` учитывается, только пока запущен клиент Steam (`steam`/`steam_osx`), время запуска — когда AppId
+  впервые замечен (macOS — mtime файла). Steam на Linux с 2023 года `RunningAppID` не пишет, там рабочий путь —
+  `SteamLaunch AppId=`.
 
-Платформы: Windows — записи `win32`; macOS — `darwin`; Linux — `linux` и `win32`
-(игры через Wine/Proton: путь `.exe` ищется в аргументах процесса). Если подошло несколько игр —
+Платформы: Windows — записи `win32`; macOS — `darwin` и `win32`; Linux — `linux`, `win32` и `darwin`-записи
+«`>имя` + `arguments`» (Java-игры вроде Minecraft). `win32` на Linux и macOS — игры через Wine/Proton/CrossOver:
+путь `.exe` ищется в аргументах, и только у Wine-процессов (исполняемый файл `wine*`/`*-preloader` или имя `*.exe`),
+иначе текст в командной строке оболочки подменял бы игру. Если подошло несколько игр —
 берётся процесс, запущенный последним. Наружу уходит только найденная игра; список процессов
 не отправляется никуда.

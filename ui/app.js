@@ -32,6 +32,7 @@ const STRINGS = {
     net_error: "Нет связи с сервером. Статус обновится, как только связь вернётся.",
     groups_off: "Показ в группах выключен в настройках бота.",
     autostart: "Запускать при входе в систему",
+    autostart_move: "Перенесите SpoTEEZ Presence в «Программы» и запустите оттуда — тогда автозапуск заработает.",
     pause: "Пауза",
     pause_sub: "Не сообщать боту об играх",
     unlink: "Отвязать компьютер",
@@ -86,6 +87,7 @@ const STRINGS = {
     net_error: "Can't reach the server. Your status updates once the connection is back.",
     groups_off: "Showing in groups is turned off in the bot settings.",
     autostart: "Start when I sign in",
+    autostart_move: "Move SpoTEEZ Presence to Applications and open it from there to turn on autostart.",
     pause: "Pause",
     pause_sub: "Don't tell the bot about games",
     unlink: "Disconnect this computer",
@@ -318,8 +320,10 @@ function bind() {
     box.disabled = true;
     try {
       box.checked = await call("set_autostart", { enabled: box.checked });
-    } catch {
+      $("autostart-move").hidden = true;
+    } catch (err) {
       box.checked = !box.checked;
+      $("autostart-move").hidden = !String(err).includes("move_to_applications");
     } finally {
       box.disabled = false;
     }

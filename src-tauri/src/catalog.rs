@@ -68,7 +68,8 @@ impl Platform {
     fn accepts(self, os: &str) -> bool {
         match self {
             Platform::Windows => os == "win32",
-            Platform::MacOs => os == "darwin",
+            // macOS: `win32` — игры в CrossOver/Wine/Whisky (их `.exe` ищется в аргументах Wine-процесса).
+            Platform::MacOs => os == "darwin" || os == "win32",
             Platform::Linux => os == "linux" || os == "win32",
         }
     }
@@ -300,7 +301,7 @@ impl Candidates {
             // Wine/Proton: настоящий исполняемый файл — это `.exe` в аргументах. У прочих процессов
             // (`grep Game.exe`, редактор, оболочка) это просто текст — иначе они «запускались бы позже»
             // игры и подменяли её время запуска.
-            Platform::Linux if is_wine_process(p) => {
+            Platform::Linux | Platform::MacOs if is_wine_process(p) => {
                 for arg in &p.cmd {
                     for path in exe_paths_in(&normalize(arg)) {
                         c.add_path(path);
@@ -813,7 +814,22 @@ mod tests {
     fn games_without_platform_entries_are_dropped() {
         assert_eq!(Matcher::new(&catalog(), Platform::Windows).len(), 4);
         assert_eq!(Matcher::new(&catalog(), Platform::Linux).len(), 5);
-        assert_eq!(Matcher::new(&catalog(), Platform::MacOs).len(), 2);
+        assert_eq!(Matcher::new(&catalog(), Platform::MacOs).len(), 6);
+    }
+
+    #[test]
+    fn crossover_on_macos() {
+        let m = Matcher::new(&catalog(), Platform::MacOs);
+        let wine = proc(
+            10,
+            "cs2.exe",
+            Some("/Applications/CrossOver.app/Contents/SharedSupport/CrossOver/lib/wine/x86_64-unix/wine-preloader"),
+            &[r"C:\Program Files (x86)\Steam\steamapps\common\CS\game\bin\win64\cs2.exe"],
+            5,
+        );
+        assert_eq!(detect_id(&m, &[wine]).as_deref(), Some("cs2"));
+        let grep = proc(11, "zsh", Some("/bin/zsh"), &["zsh", "-c", r"pgrep 'win64\cs2.exe'"], 9);
+        assert_eq!(detect_id(&m, &[grep]), None);
     }
 
     #[test]
