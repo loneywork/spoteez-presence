@@ -12,7 +12,7 @@ const lang = process.env.SPOTEEZ_LANG || "ru";
 
 const base = {
   version: "0.1.0", lang, os: "linux", phase: "unpaired", pairing: null, pair_error: null, retry_after: null,
-  user: null, game: null, paused: false, net_error: false, catalog_ready: true, show_in_groups: true,
+  user: null, game: null, paused: false, start_minimized: true, net_error: false, catalog_ready: true, show_in_groups: true,
   subscription: null, tray_available: true,
 };
 const now = () => Math.floor(Date.now() / 1000);

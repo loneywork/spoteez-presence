@@ -175,6 +175,14 @@ h1 {
 .notice-warn { background: var(--warn-soft); color: var(--warn); margin-top: 10px; }
 .notice-muted { background: var(--hover); color: var(--muted); margin-top: 10px; }
 
+.close-hint {
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--faint);
+  text-wrap: pretty;
+}
+
 /* Код привязки */
 .manual-link {
   margin: 12px 0 0;

@@ -33,6 +33,9 @@ const STRINGS = {
     net_error: "Нет связи с сервером. Статус обновится, как только связь вернётся.",
     groups_off: "Показ в группах выключен в настройках бота.",
     autostart: "Запускать при входе в систему",
+    start_minimized: "Запускать свёрнутым",
+    start_minimized_sub: "При входе в систему окно не открывается — программа сразу в трее",
+    close_hint: "Крестик сворачивает окно в трей — программа продолжает работать. Выйти можно через меню значка.",
     autostart_move: "Перенесите SpoTEEZ Presence в «Программы» и запустите оттуда — тогда автозапуск заработает.",
     pause: "Пауза",
     pause_sub: "Не сообщать боту об играх",
@@ -89,6 +92,9 @@ const STRINGS = {
     net_error: "Can't reach the server. Your status updates once the connection is back.",
     groups_off: "Showing in groups is turned off in the bot settings.",
     autostart: "Start when I sign in",
+    start_minimized: "Start minimized",
+    start_minimized_sub: "At sign-in the window stays closed — the app goes straight to the tray",
+    close_hint: "Closing the window keeps the app running in the tray. Quit from the tray icon menu.",
     autostart_move: "Move SpoTEEZ Presence to Applications and open it from there to turn on autostart.",
     pause: "Pause",
     pause_sub: "Don't tell the bot about games",
@@ -242,6 +248,7 @@ function renderPaired(s) {
   $("groups-off").hidden = s.show_in_groups;
   $("no-tray").hidden = s.tray_available !== false;
   $("tg-pause").checked = s.paused;
+  $("tg-minimized").checked = s.start_minimized;
 }
 
 function tickPaired() {
@@ -318,11 +325,14 @@ function bind() {
   );
 
   $("tg-pause").addEventListener("change", (e) => call("set_paused", { paused: e.currentTarget.checked }));
+  $("tg-minimized").addEventListener("change", (e) =>
+    call("set_start_minimized", { minimized: e.currentTarget.checked }));
   $("tg-autostart").addEventListener("change", async (e) => {
     const box = e.currentTarget;
     box.disabled = true;
     try {
       box.checked = await call("set_autostart", { enabled: box.checked });
+      $("row-minimized").hidden = !box.checked;
       $("autostart-move").hidden = true;
     } catch (err) {
       box.checked = !box.checked;
@@ -359,6 +369,7 @@ async function main() {
   await listen("state", (e) => render(e.payload));
   render(await call("get_state"));
   $("tg-autostart").checked = await call("get_autostart");
+  $("row-minimized").hidden = !$("tg-autostart").checked;
   requestAnimationFrame(() => invoke("window_ready"));
 }
 

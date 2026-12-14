@@ -16,6 +16,9 @@ pub struct Config {
     pub user: Option<User>,
     #[serde(default)]
     pub paused: bool,
+    /// При автозапуске (`--hidden`) всё же открыть окно — переключатель «Запускать свёрнутым» выключен.
+    #[serde(default)]
+    pub show_window_on_autostart: bool,
 }
 
 pub struct ConfigStore {
@@ -83,9 +86,12 @@ mod tests {
             token: Some("spd_x".into()),
             user: Some(User { id: 1, first_name: "Вася".into(), username: Some("vasya".into()) }),
             paused: true,
+            show_window_on_autostart: true,
         };
         store.save(&cfg).unwrap();
         assert_eq!(store.load(), cfg);
+        fs::write(dir.join("nested/config.json"), r#"{"token":"spd_old","paused":false}"#).unwrap();
+        assert!(!store.load().show_window_on_autostart, "old configs start minimized");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

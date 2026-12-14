@@ -73,6 +73,7 @@ pub struct Snapshot {
     pub user: Option<User>,
     pub game: Option<Playing>,
     pub paused: bool,
+    pub start_minimized: bool,
     pub net_error: bool,
     pub catalog_ready: bool,
     pub show_in_groups: bool,
@@ -286,6 +287,7 @@ impl AppState {
             user: i.cfg.user.clone().filter(|_| paired),
             game: i.game.clone().filter(|_| paired),
             paused: i.cfg.paused,
+            start_minimized: !i.cfg.show_window_on_autostart,
             net_error: i.net_error && paired,
             catalog_ready: i.catalog_ready,
             show_in_groups: i.show_in_groups,
@@ -401,6 +403,20 @@ impl AppState {
             drop(i);
             self.save(&cfg);
         }
+        self.publish(app);
+    }
+
+    pub fn start_minimized(&self) -> bool {
+        !self.lock().cfg.show_window_on_autostart
+    }
+
+    pub fn set_start_minimized(&self, app: &AppHandle, minimized: bool) {
+        let cfg = {
+            let mut i = self.lock();
+            i.cfg.show_window_on_autostart = !minimized;
+            i.cfg.clone()
+        };
+        self.save(&cfg);
         self.publish(app);
     }
 

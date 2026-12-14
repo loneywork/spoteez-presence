@@ -75,7 +75,7 @@ fn main() {
     if std::env::args().any(|a| a == window::UI_ARG) {
         return window::run_ui(context);
     }
-    let hidden = std::env::args().any(|a| a == HIDDEN_ARG);
+    let autostarted = std::env::args().any(|a| a == HIDDEN_ARG);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -92,6 +92,7 @@ fn main() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let paths = app.path();
             let state = AppState::new(paths.app_config_dir()?, paths.app_cache_dir()?);
+            let hidden = autostarted && state.start_minimized();
             app.manage(state);
             let handle = app.handle().clone();
             #[cfg(target_os = "linux")]

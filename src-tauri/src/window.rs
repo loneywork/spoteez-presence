@@ -163,6 +163,10 @@ async fn handle(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String
             state.set_paused(app, arg_bool(&args, "paused")?);
             Ok(Value::Null)
         }
+        "set_start_minimized" => {
+            state.set_start_minimized(app, arg_bool(&args, "minimized")?);
+            Ok(Value::Null)
+        }
         "unlink" => state.unlink(app).await.map(|_| Value::Null),
         #[cfg(windows)]
         "get_autostart" => Ok(crate::autostart_windows::is_enabled(app).into()),
