@@ -176,6 +176,19 @@ h1 {
 .notice-muted { background: var(--hover); color: var(--muted); margin-top: 10px; }
 
 /* Код привязки */
+.manual-link {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--faint);
+}
+.manual-link .url {
+  font-family: var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
 .label {
   display: block;
   font-size: 11px;

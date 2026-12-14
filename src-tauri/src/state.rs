@@ -132,16 +132,21 @@ fn needs_check(subscribed: Option<bool>, blocked: bool, paused: bool) -> bool {
 /// Открыть ссылку в браузере или Telegram.
 pub fn open_link(app: &AppHandle, url: &str) {
     #[cfg(target_os = "linux")]
-    if let (Some(appdir), Some(_)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) {
-        // AppRun подменяет LD_LIBRARY_PATH, GTK_*, GIO_MODULE_DIR на библиотеки из AppImage; браузер или
-        // Telegram, запущенные с ними, могут не стартовать. xdg-open получает окружение системы.
+    {
         let mut cmd = std::process::Command::new("xdg-open");
         cmd.arg(url);
-        for (key, value) in host_env(std::env::vars_os(), &appdir) {
-            match value {
-                Some(v) => cmd.env(key, v),
-                None => cmd.env_remove(key),
-            };
+        // AppRun подменяет LD_LIBRARY_PATH, GTK_*, GIO_MODULE_DIR на библиотеки из AppImage; браузер или
+        // Telegram, запущенные с ними, могут не стартовать. xdg-open получает окружение системы.
+        if let (Some(appdir), Some(_)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) {
+            for (key, value) in host_env(std::env::vars_os(), &appdir) {
+                match value {
+                    Some(v) => cmd.env(key, v),
+                    None => cmd.env_remove(key),
+                };
+            }
+        }
+        for (key, value) in missing_session_env() {
+            cmd.env(key, value);
         }
         match cmd.spawn() {
             Ok(mut child) => {
@@ -154,6 +159,35 @@ pub fn open_link(app: &AppHandle, url: &str) {
     if let Err(e) = app.opener().open_url(url, None::<&str>) {
         log::warn!("open url: {e}");
     }
+}
+
+/// Запущенная не из сеанса рабочего стола (сервис, терминал по ssh) программа не знает, где дисплей и
+/// какой это рабочий стол, и xdg-open молча ничего не открывает. Недостающее берётся у `systemd --user`,
+/// куда KDE и GNOME экспортируют окружение сеанса.
+#[cfg(target_os = "linux")]
+fn missing_session_env() -> Vec<(String, String)> {
+    let has = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    if (has("WAYLAND_DISPLAY") || has("DISPLAY")) && has("XDG_CURRENT_DESKTOP") {
+        return Vec::new();
+    }
+    let Ok(out) = std::process::Command::new("systemctl").args(["--user", "show-environment"]).output() else {
+        return Vec::new();
+    };
+    session_env_from(&String::from_utf8_lossy(&out.stdout), has)
+}
+
+#[cfg(target_os = "linux")]
+fn session_env_from(listing: &str, has: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    const SESSION: [&str; 9] = [
+        "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+        "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION", "KDE_SESSION_VERSION",
+    ];
+    listing
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, v)| SESSION.contains(k) && !has(k) && !v.is_empty() && !v.starts_with("$'"))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// Переменные, которые AppRun (linuxdeploy и его GTK-плагин) поменял: списки путей — без каталогов
@@ -169,6 +203,11 @@ fn host_env(
         "APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_DATA_PREFIX", "GTK_EXE_PREFIX", "GTK_PATH", "GTK_IM_MODULE_FILE",
         "GDK_PIXBUF_MODULE_FILE", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR",
     ];
+    // Ставит общий AppRun AppImage; у системы своих значений обычно нет.
+    const APPRUN_PATHS: [&str; 7] = [
+        "GI_TYPELIB_PATH", "PYTHONHOME", "PYTHONPATH", "PERLLIB", "QT_PLUGIN_PATH", "GST_PLUGIN_SYSTEM_PATH",
+        "GST_PLUGIN_SYSTEM_PATH_1_0",
+    ];
     let dir = appdir.as_bytes();
     let inside = |p: &[u8]| !dir.is_empty() && p.starts_with(dir);
     let mut out = Vec::new();
@@ -182,7 +221,7 @@ fn host_env(
                 out.push((key, (!joined.is_empty()).then(|| std::ffi::OsString::from_vec(joined))));
             }
         } else if APPRUN.contains(&k.as_ref())
-            || k == "GI_TYPELIB_PATH" && inside(v)
+            || APPRUN_PATHS.contains(&k.as_ref()) && inside(v)
             || k == "GTK_THEME" && v.starts_with(b"Adwaita:")
         {
             out.push((key, None));
@@ -600,6 +639,10 @@ mod tests {
             ("GIO_MODULE_DIR", "/tmp/.mount_X//usr/lib/gio/modules"),
             ("GI_TYPELIB_PATH", "/tmp/.mount_X//usr/lib/girepository-1.0"),
             ("GTK_THEME", "Adwaita:dark"),
+            ("PYTHONHOME", "/tmp/.mount_X/usr/"),
+            ("QT_PLUGIN_PATH", "/tmp/.mount_X/usr/lib/qt5/plugins/:"),
+            ("PERLLIB", "/tmp/.mount_X/usr/share/perl5/:"),
+            ("GST_PLUGIN_SYSTEM_PATH_1_0", "/tmp/.mount_X/usr/lib/gstreamer-1.0:"),
             ("APPIMAGE", "/home/u/SpoTEEZ.AppImage"),
             ("HOME", "/home/u"),
             ("WAYLAND_DISPLAY", "wayland-0"),
@@ -614,12 +657,27 @@ mod tests {
             ("APPIMAGE", None),
             ("GIO_MODULE_DIR", None),
             ("GI_TYPELIB_PATH", None),
+            ("GST_PLUGIN_SYSTEM_PATH_1_0", None),
             ("GTK_THEME", None),
             ("LD_LIBRARY_PATH", None),
             ("PATH", Some("/usr/local/bin:/usr/bin")),
+            ("PERLLIB", None),
+            ("PYTHONHOME", None),
+            ("QT_PLUGIN_PATH", None),
             ("XDG_DATA_DIRS", Some("/usr/share:/usr/local/share")),
         ]
         .map(|(k, v)| (k.to_string(), v.map(str::to_string)));
+        assert_eq!(got, want);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn session_env_from_systemd_user() {
+        let listing = "HOME=/home/u\nDISPLAY=:0\nWAYLAND_DISPLAY=wayland-0\nXDG_CURRENT_DESKTOP=KDE\n\
+                       KDE_FULL_SESSION=true\nXAUTHORITY=$'/run/user/1000/x\\nauth'\nPATH=/usr/bin\n";
+        let got = session_env_from(listing, |k| k == "DISPLAY");
+        let want = [("WAYLAND_DISPLAY", "wayland-0"), ("XDG_CURRENT_DESKTOP", "KDE"), ("KDE_FULL_SESSION", "true")]
+            .map(|(k, v)| (k.to_string(), v.to_string()));
         assert_eq!(got, want);
     }
 

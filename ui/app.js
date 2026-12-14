@@ -20,6 +20,7 @@ const STRINGS = {
     waiting: "Ждём подтверждения…",
     waiting_net: "Нет связи с сервером, пробуем ещё",
     reopen: "Открыть Telegram ещё раз",
+    manual_link: "Telegram не открылся? Откройте ссылку вручную:",
     cancel: "Отмена",
     now: "Сейчас",
     nothing: "Ничего не запущено",
@@ -75,6 +76,7 @@ const STRINGS = {
     waiting: "Waiting for confirmation…",
     waiting_net: "Can't reach the server, retrying",
     reopen: "Open Telegram again",
+    manual_link: "Telegram didn't open? Open this link yourself:",
     cancel: "Cancel",
     now: "Now",
     nothing: "Nothing running",
@@ -173,6 +175,7 @@ function renderUnpaired(s) {
 function renderPairing(s) {
   const code = s.pairing.code;
   $("pair-code").textContent = code.length === 8 ? `${code.slice(0, 4)} ${code.slice(4)}` : code;
+  $("pair-url").textContent = s.pairing.url.replace(/^https:\/\//, "");
   $("pair-status").textContent = s.pairing.net_error ? t("waiting_net") : t("waiting");
   document.querySelector(".waiting").classList.toggle("trouble", s.pairing.net_error);
   tickPairing();
