@@ -30,6 +30,7 @@ const STRINGS = {
     paused_sub: "Пауза — бот не видит игру",
     playing_for: "В игре {t}",
     vibing_for: "Вайбкодите {t}",
+    and_vibing: "и вайбкодите в {name}",
     show_ai: "Показывать ИИ-инструменты",
     show_ai_sub: "Claude Code, Codex, Cursor, T3 Code… — «вайбкодит в»",
     just_started: "Только что запущена",
@@ -92,6 +93,7 @@ const STRINGS = {
     paused_sub: "Paused — the bot can't see it",
     playing_for: "Playing for {t}",
     vibing_for: "Vibe coding for {t}",
+    and_vibing: "and vibe coding in {name}",
     show_ai: "Show AI tools",
     show_ai_sub: "Claude Code, Codex, Cursor, T3 Code… — “vibe coding in”",
     just_started: "Just started",
@@ -266,7 +268,8 @@ function tickPaired() {
   else if (state.paused) sub.textContent = t("paused_sub");
   else {
     const e = elapsed(g.started_at);
-    sub.textContent = e ? t(g.ai ? "vibing_for" : "playing_for", { t: e }) : t("just_started");
+    sub.textContent = (e ? t(g.ai ? "vibing_for" : "playing_for", { t: e }) : t("just_started"))
+      + (g.also ? " · " + t("and_vibing", { name: g.also.name }) : "");
   }
 }
 

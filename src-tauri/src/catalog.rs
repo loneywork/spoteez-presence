@@ -231,9 +231,22 @@ impl Matcher {
         self.detect_with(procs, self_pid, true)
     }
 
-    /// Игра выигрывает у ИИ-инструмента; дальше — процесс, запущенный последним. Время запуска — самый
-    /// ранний процесс выбранного (у игры и редактора бывает много процессов). Свой процесс игнорируется.
+    /// Главное: игра, а если игры нет — ИИ-инструмент.
+    #[cfg(test)]
     pub fn detect_with<'a>(&'a self, procs: &[Proc], self_pid: u32, with_ai: bool) -> Option<Detected<'a>> {
+        let (game, ai) = self.detect_both(procs, self_pid, with_ai);
+        game.or(ai)
+    }
+
+    /// Игра и ИИ-инструмент по отдельности: в каждом классе — процесс, запущенный последним (среди ИИ —
+    /// сначала больший `rank`). Время запуска — самый ранний процесс выбранного (у игры и редактора бывает
+    /// много процессов). Свой процесс игнорируется.
+    pub fn detect_both<'a>(
+        &'a self,
+        procs: &[Proc],
+        self_pid: u32,
+        with_ai: bool,
+    ) -> (Option<Detected<'a>>, Option<Detected<'a>>) {
         let parents: HashMap<u32, String> = procs
             .iter()
             .map(|p| {
@@ -242,7 +255,7 @@ impl Matcher {
                 (p.pid, name.unwrap_or_else(|| normalize(&p.name)))
             })
             .collect();
-        let mut best: Option<(bool, u8, u64, u32, u32)> = None;
+        let mut best: [Option<(u8, u64, u32, u32)>; 2] = [None, None];
         let mut earliest: HashMap<u32, u64> = HashMap::new();
         for p in procs {
             if p.pid == self_pid {
@@ -251,19 +264,23 @@ impl Matcher {
             let parent = p.ppid.and_then(|pp| parents.get(&pp)).map(String::as_str);
             if let Some(game) = self.match_process(p, parent, with_ai) {
                 let info = &self.games[game as usize];
-                let key = (!info.ai, info.rank, p.start_time, p.pid, game);
-                if best.is_none_or(|b| key > b) {
-                    best = Some(key);
+                let slot = &mut best[usize::from(info.ai)];
+                let key = (info.rank, p.start_time, p.pid, game);
+                if slot.is_none_or(|b| key > b) {
+                    *slot = Some(key);
                 }
                 let e = earliest.entry(game).or_insert(p.start_time);
                 *e = (*e).min(p.start_time);
             }
         }
-        best.map(|(.., pid, game)| Detected {
-            game: &self.games[game as usize],
-            pid,
-            started_at: earliest[&game],
-        })
+        let found = |b: Option<(u8, u64, u32, u32)>| {
+            b.map(|(.., pid, game)| Detected {
+                game: &self.games[game as usize],
+                pid,
+                started_at: earliest[&game],
+            })
+        };
+        (found(best[0]), found(best[1]))
     }
 
     fn match_process(&self, p: &Proc, parent: Option<&str>, with_ai: bool) -> Option<u32> {
@@ -746,6 +763,9 @@ mod tests {
                    "T3 Code outranks agents in a terminal");
         assert_eq!(detect_id(&m, std::slice::from_ref(&own_pi)).as_deref(), Some("pi"));
         let game = proc(104, "factorio", Some("/games/factorio/bin/factorio"), &[], 5);
+        let (g, ai) = m.detect_both(&[inhibit.clone(), own_pi.clone(), game.clone()], 1, true);
+        assert_eq!((g.map(|d| d.game.id.as_str()), ai.map(|d| d.game.id.as_str())), (Some("factorio"), Some("t3")),
+                   "a game and an AI tool at the same time");
         assert_eq!(detect_id(&m, &[inhibit.clone(), own_pi.clone(), game.clone()]).as_deref(), Some("factorio"),
                    "a game wins over AI tools even if it started earlier");
         assert_eq!(m.detect_with(&[t3.clone(), inhibit.clone(), own_pi.clone()], 1, false), None, "AI tools hidden");

@@ -69,7 +69,12 @@ fn status_text(t: &Texts, s: &Snapshot) -> String {
         Phase::Paired => match &s.game {
             Some(g) => {
                 let name: String = g.name.chars().take(40).collect();
-                format!("{}{}", if g.ai { t.vibing } else { t.playing }, name)
+                let mut text = format!("{}{}", if g.ai { t.vibing } else { t.playing }, name);
+                if let Some(a) = &g.also {
+                    let also: String = a.name.chars().take(30).collect();
+                    text += &format!(" · {}{}", t.vibing.to_lowercase(), also);
+                }
+                text
             }
             None => t.idle.into(),
         },

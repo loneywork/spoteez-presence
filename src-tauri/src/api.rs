@@ -208,6 +208,7 @@ impl Api {
         token: &str,
         game: Option<HeartbeatGame<'_>>,
         started_at: Option<u64>,
+        ai: Option<(HeartbeatGame<'_>, u64)>,
     ) -> Result<u64, ApiError> {
         #[derive(Deserialize)]
         struct Ok_ {
@@ -218,7 +219,12 @@ impl Api {
             .http
             .post(self.url("heartbeat"))
             .bearer_auth(token)
-            .json(&json!({"game": game, "started_at": started_at}));
+            .json(&match ai {
+                // ИИ-инструмент рядом с игрой (`game` — игра); только ИИ-инструмент уходит в `game`.
+                Some((ai, ai_started_at)) => json!({"game": game, "started_at": started_at,
+                                                    "ai": ai, "ai_started_at": ai_started_at}),
+                None => json!({"game": game, "started_at": started_at}),
+            });
         let resp = Self::send(rb).await?;
         let body: Ok_ = resp.json().await.unwrap_or(Ok_ { interval: None });
         Ok(body.interval.unwrap_or(30))

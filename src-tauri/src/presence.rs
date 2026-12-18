@@ -65,11 +65,30 @@ pub struct Playing {
     pub started_at: u64,
     /// ИИ-инструмент («вайбкодит в …»), а не игра.
     pub ai: bool,
+    /// ИИ-инструмент, открытый одновременно с игрой.
+    pub also: Option<Box<Playing>>,
 }
 
 impl Playing {
     fn same(&self, other: &Playing) -> bool {
-        self.id == other.id && self.started_at == other.started_at
+        self.id == other.id
+            && self.started_at == other.started_at
+            && match (&self.also, &other.also) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.same(b),
+                _ => false,
+            }
+    }
+
+    fn of(d: crate::catalog::Detected<'_>) -> Self {
+        Playing {
+            id: d.game.id.clone(),
+            name: d.game.name.clone(),
+            icon_hash: d.game.icon_hash.clone(),
+            started_at: d.started_at,
+            ai: d.game.ai,
+            also: None,
+        }
     }
 }
 
@@ -310,13 +329,11 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut show_ai: bool,
             let t = std::time::Instant::now();
             let procs = d.processes();
             log::debug!("scan: {} processes in {:?}", procs.len(), t.elapsed());
-            let found = m.detect_with(&procs, self_pid, show_ai).map(|d| Playing {
-                id: d.game.id.clone(),
-                name: d.game.name.clone(),
-                icon_hash: d.game.icon_hash.clone(),
-                started_at: d.started_at,
-                ai: d.game.ai,
-            });
+            let (game, ai) = m.detect_both(&procs, self_pid, show_ai);
+            let found = match (game, ai) {
+                (Some(g), ai) => Some(Playing { also: ai.map(|a| Box::new(Playing::of(a))), ..Playing::of(g) }),
+                (None, ai) => ai.map(Playing::of),
+            };
             if !same(found.as_ref(), detected.as_ref()) {
                 log::info!("detected: {:?}", found.as_ref().map(|g| &g.name));
             }
@@ -326,12 +343,16 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut show_ai: bool,
 
         let want = if paused { None } else { detected.clone() };
         if let Some(send) = planner.decide(now, want.as_ref()) {
-            let game = send.as_ref().map(|g| HeartbeatGame {
-                id: &g.id,
-                name: &g.name,
-                icon_hash: g.icon_hash.as_deref(),
-            });
-            match api.heartbeat(&token, game, send.as_ref().map(|g| g.started_at)).await {
+            fn item(g: &Playing) -> HeartbeatGame<'_> {
+                HeartbeatGame {
+                    id: &g.id,
+                    name: &g.name,
+                    icon_hash: g.icon_hash.as_deref(),
+                }
+            }
+            let game = send.as_ref().map(item);
+            let ai = send.as_ref().and_then(|g| g.also.as_deref()).map(|a| (item(a), a.started_at));
+            match api.heartbeat(&token, game, send.as_ref().map(|g| g.started_at), ai).await {
                 Ok(interval) => {
                     log::info!("heartbeat ok: {:?}", send.as_ref().map(|g| &g.name));
                     planner.on_success(Instant::now(), send, interval);
@@ -396,7 +417,7 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut show_ai: bool,
                 }
                 Some(Cmd::Shutdown(done)) => {
                     if planner.reported().is_some() {
-                        let _ = timeout(Duration::from_secs(3), api.heartbeat(&token, None, None)).await;
+                        let _ = timeout(Duration::from_secs(3), api.heartbeat(&token, None, None, None)).await;
                     }
                     let _ = done.send(());
                     return;
@@ -417,6 +438,7 @@ mod tests {
             icon_hash: None,
             started_at: started,
             ai: false,
+            also: None,
         }
     }
 
