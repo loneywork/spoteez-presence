@@ -56,6 +56,10 @@ The packages pull WebKitGTK 4.1 and libayatana-appindicator; the AppImage carrie
 the app still works and shows its window. Games via Wine/Proton/Lutris/Heroic are detected by their
 `.exe`, Steam games (native and Proton) by Steam AppId. The package is called `spo-teez-presence`.
 
+## Updates
+
+Since 0.2.0, Presence checks GitHub Releases one minute after startup and every six hours. Windows Setup, macOS `.app` and Linux AppImage download and verify signed updates when no game is detected, install them and restart in the tray. Portable Windows, deb and rpm builds show a download link instead. Turn off **Automatic updates** to disable checks and installation.
+
 ## Privacy — what is sent
 
 * **To api.spoteez.cc**, only after you connect: the game that was found (`id`, `name`, `icon_hash` from
@@ -141,6 +145,10 @@ MIT
 * **macOS:** `.dmg`, перетащить в «Программы». Первый запуск: «Системные настройки → Конфиденциальность и
   безопасность → Всё равно открыть». Значок — в строке меню.
 * **Linux:** `.deb`, `.rpm` или `.AppImage`. В GNOME для значка нужно расширение AppIndicator.
+
+### Обновления
+
+С версии 0.2.0 клиент проверяет GitHub Releases через минуту после запуска и затем раз в 6 часов. Когда игра не обнаружена, Windows Setup, macOS `.app` и Linux AppImage скачивают обновление, проверяют подпись, устанавливают его и перезапускаются в трей. Для portable, deb и rpm появится ссылка на скачивание. Переключатель «Автообновления» отключает проверку и установку.
 
 ### Приватность — что отправляется
 

@@ -163,6 +163,10 @@ async fn handle(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String
             state.set_paused(app, arg_bool(&args, "paused")?);
             Ok(Value::Null)
         }
+        "set_updates_enabled" => {
+            state.set_updates_enabled(app, arg_bool(&args, "enabled")?);
+            Ok(Value::Null)
+        }
         "set_show_ai" => {
             state.set_show_ai(app, arg_bool(&args, "show")?);
             Ok(Value::Null)
@@ -193,6 +197,10 @@ async fn handle(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String
             let al = app.autolaunch();
             if enabled { al.enable() } else { al.disable() }.map_err(|e| e.to_string())?;
             Ok(al.is_enabled().unwrap_or(enabled).into())
+        }
+        "open_releases" => {
+            crate::state::open_link(app, "https://github.com/loneywork/spoteez-presence/releases/latest");
+            Ok(Value::Null)
         }
         "open_docs" => {
             crate::state::open_link(app, DOCS_URL);

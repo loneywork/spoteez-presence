@@ -11,6 +11,7 @@ mod linux_tray;
 mod presence;
 mod state;
 mod tray;
+mod updater;
 mod window;
 
 use tauri::{AppHandle, Manager, RunEvent};
@@ -85,6 +86,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN_ARG])))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(window::UiProcess::default())
         .setup(move |app| {
             // Только строка меню, без Dock (как и LSUIElement в Info.plist); окно — отдельный процесс.
@@ -92,7 +94,7 @@ fn main() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let paths = app.path();
             let state = AppState::new(paths.app_config_dir()?, paths.app_cache_dir()?);
-            let hidden = autostarted && state.start_minimized();
+            let hidden = state.take_hidden_after_update() || (autostarted && state.start_minimized());
             app.manage(state);
             let handle = app.handle().clone();
             #[cfg(target_os = "linux")]
@@ -116,6 +118,7 @@ fn main() {
             } else {
                 show_window(&handle);
             }
+            updater::spawn(handle.clone());
             Ok(())
         })
         .build(context)

@@ -22,6 +22,11 @@ pub struct Config {
     /// Не показывать ИИ-инструменты (Claude Code, Cursor, T3 Code…) — только игры.
     #[serde(default)]
     pub hide_ai: bool,
+    #[serde(default)]
+    pub disable_updates: bool,
+    /// Программу перезапустило автообновление: стартовать в трей, без окна.
+    #[serde(default)]
+    pub hidden_after_update: bool,
 }
 
 pub struct ConfigStore {
@@ -91,6 +96,8 @@ mod tests {
             paused: true,
             show_window_on_autostart: true,
             hide_ai: true,
+            disable_updates: true,
+            hidden_after_update: false,
         };
         store.save(&cfg).unwrap();
         assert_eq!(store.load(), cfg);

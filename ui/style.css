@@ -67,6 +67,7 @@ p { margin: 0; }
 
 .screen {
   height: 100%;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   padding: 24px 24px 16px;
@@ -74,6 +75,7 @@ p { margin: 0; }
 .screen[hidden] { display: none; }
 
 .body { flex: 1; min-height: 0; }
+#screen-paired .body { flex: 1 0 auto; }
 
 /* Вход экрана: короткий подъём и проявление, по очереди */
 .screen.enter > * {

@@ -75,6 +75,7 @@ pub struct Snapshot {
     pub paused: bool,
     pub start_minimized: bool,
     pub show_ai: bool,
+    pub updates_enabled: bool,
     pub net_error: bool,
     pub catalog_ready: bool,
     pub show_in_groups: bool,
@@ -82,6 +83,8 @@ pub struct Snapshot {
     pub subscription: Option<Subscription>,
     /// Значок в трее виден. Нет (GNOME без AppIndicator) — окно само предлагает «Выход».
     pub tray_available: bool,
+    /// Вышла новая версия программы.
+    pub update: Option<crate::updater::UpdateView>,
 }
 
 #[derive(Default)]
@@ -98,6 +101,7 @@ struct Inner {
     show_in_groups: bool,
     subscription: Option<Subscription>,
     tray_missing: bool,
+    update: Option<crate::updater::UpdateView>,
     published: Option<Snapshot>,
 }
 
@@ -195,7 +199,7 @@ fn session_env_from(listing: &str, has: impl Fn(&str) -> bool) -> Vec<(String, S
 /// Переменные, которые AppRun (linuxdeploy и его GTK-плагин) поменял: списки путей — без каталогов
 /// AppImage, остальное — удалить. `None` — удалить переменную.
 #[cfg(target_os = "linux")]
-fn host_env(
+pub(crate) fn host_env(
     vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
     appdir: &std::ffi::OsStr,
 ) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
@@ -290,11 +294,13 @@ impl AppState {
             paused: i.cfg.paused,
             start_minimized: !i.cfg.show_window_on_autostart,
             show_ai: !i.cfg.hide_ai,
+            updates_enabled: !i.cfg.disable_updates,
             net_error: i.net_error && paired,
             catalog_ready: i.catalog_ready,
             show_in_groups: i.show_in_groups,
             subscription: i.subscription.clone().filter(|_| paired),
             tray_available: !i.tray_missing,
+            update: i.update.clone(),
         }
     }
 
@@ -406,6 +412,49 @@ impl AppState {
             self.save(&cfg);
         }
         self.publish(app);
+    }
+
+    pub fn updates_enabled(&self) -> bool {
+        !self.lock().cfg.disable_updates
+    }
+
+    pub fn set_updates_enabled(&self, app: &AppHandle, enabled: bool) {
+        let cfg = {
+            let mut i = self.lock();
+            i.cfg.disable_updates = !enabled;
+            i.update = None;
+            i.cfg.clone()
+        };
+        self.save(&cfg);
+        self.publish(app);
+    }
+
+    pub fn set_update(&self, app: &AppHandle, update: Option<crate::updater::UpdateView>) {
+        self.lock().update = update;
+        self.publish(app);
+    }
+
+    /// Запущена игра (ИИ-инструмент не мешает обновлению).
+    pub fn in_game(&self) -> bool {
+        self.lock().game.as_ref().is_some_and(|g| !g.ai)
+    }
+
+    pub fn set_hidden_after_update(&self, on: bool) {
+        let cfg = {
+            let mut i = self.lock();
+            i.cfg.hidden_after_update = on;
+            i.cfg.clone()
+        };
+        self.save(&cfg);
+    }
+
+    /// Флаг «перезапущена обновлением» — один раз.
+    pub fn take_hidden_after_update(&self) -> bool {
+        let on = self.lock().cfg.hidden_after_update;
+        if on {
+            self.set_hidden_after_update(false);
+        }
+        on
     }
 
     pub fn start_minimized(&self) -> bool {

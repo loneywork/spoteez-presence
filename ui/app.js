@@ -31,6 +31,10 @@ const STRINGS = {
     playing_for: "В игре {t}",
     vibing_for: "Вайбкодите {t}",
     and_vibing: "и вайбкодите в {name}",
+    update_auto: "Вышла версия {v} — установится сама, когда вы не в игре.",
+    update_manual: "Вышла версия {v}.",
+    update_download: "Скачать",
+    auto_updates: "Автообновления",
     show_ai: "Показывать ИИ-инструменты",
     show_ai_sub: "Claude Code, Codex, Cursor, T3 Code… — «вайбкодит в»",
     just_started: "Только что запущена",
@@ -94,6 +98,10 @@ const STRINGS = {
     playing_for: "Playing for {t}",
     vibing_for: "Vibe coding for {t}",
     and_vibing: "and vibe coding in {name}",
+    update_auto: "Version {v} is out — it will install itself when you are not in a game.",
+    update_manual: "Version {v} is out.",
+    update_download: "Download",
+    auto_updates: "Automatic updates",
     show_ai: "Show AI tools",
     show_ai_sub: "Claude Code, Codex, Cursor, T3 Code… — “vibe coding in”",
     just_started: "Just started",
@@ -258,6 +266,19 @@ function renderPaired(s) {
   $("tg-pause").checked = s.paused;
   $("tg-minimized").checked = s.start_minimized;
   $("tg-ai").checked = s.show_ai;
+  $("tg-updates").checked = s.updates_enabled !== false;
+  const note = $("update-note");
+  note.hidden = !s.update;
+  if (s.update) {
+    note.textContent = t(s.update.manual ? "update_manual" : "update_auto", { v: s.update.version });
+    if (s.update.manual) {
+      const a = document.createElement("a");
+      a.href = "#";
+      a.textContent = " " + t("update_download");
+      a.addEventListener("click", (e) => { e.preventDefault(); call("open_releases"); });
+      note.append(a);
+    }
+  }
 }
 
 function tickPaired() {
@@ -335,6 +356,7 @@ function bind() {
   );
 
   $("tg-pause").addEventListener("change", (e) => call("set_paused", { paused: e.currentTarget.checked }));
+  $("tg-updates").addEventListener("change", (e) => call("set_updates_enabled", { enabled: e.target.checked }));
   $("tg-ai").addEventListener("change", (e) => call("set_show_ai", { show: e.currentTarget.checked }));
   $("tg-minimized").addEventListener("change", (e) =>
     call("set_start_minimized", { minimized: e.currentTarget.checked }));
