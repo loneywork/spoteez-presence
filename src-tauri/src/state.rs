@@ -74,6 +74,7 @@ pub struct Snapshot {
     pub game: Option<Playing>,
     pub paused: bool,
     pub start_minimized: bool,
+    pub show_ai: bool,
     pub net_error: bool,
     pub catalog_ready: bool,
     pub show_in_groups: bool,
@@ -288,6 +289,7 @@ impl AppState {
             game: i.game.clone().filter(|_| paired),
             paused: i.cfg.paused,
             start_minimized: !i.cfg.show_window_on_autostart,
+            show_ai: !i.cfg.hide_ai,
             net_error: i.net_error && paired,
             catalog_ready: i.catalog_ready,
             show_in_groups: i.show_in_groups,
@@ -382,7 +384,7 @@ impl AppState {
             old.stop();
         }
         if let Some(token) = i.cfg.token.clone() {
-            i.presence = Some(presence::start(app, token, i.cfg.paused));
+            i.presence = Some(presence::start(app, token, i.cfg.paused, !i.cfg.hide_ai));
         }
     }
 
@@ -414,6 +416,19 @@ impl AppState {
         let cfg = {
             let mut i = self.lock();
             i.cfg.show_window_on_autostart = !minimized;
+            i.cfg.clone()
+        };
+        self.save(&cfg);
+        self.publish(app);
+    }
+
+    pub fn set_show_ai(&self, app: &AppHandle, show: bool) {
+        let cfg = {
+            let mut i = self.lock();
+            i.cfg.hide_ai = !show;
+            if let Some(p) = &i.presence {
+                let _ = p.tx.send(Cmd::ShowAi(show));
+            }
             i.cfg.clone()
         };
         self.save(&cfg);

@@ -259,8 +259,16 @@ mod tests {
                 id: "hades".into(),
                 name: "Hades".into(),
                 icon_hash: None,
-                executables: vec![Executable { os: "darwin".into(), name: "steam_osx.app".into(), arguments: None }],
+                executables: vec![Executable {
+                    os: "darwin".into(),
+                    name: "steam_osx.app".into(),
+                    arguments: None,
+                    parent: None,
+                    exclude: None,
+                }],
                 steam: Some("1145360".into()),
+                kind: None,
+                rank: None,
             }],
         };
         let m = Matcher::new(&catalog, Platform::MacOs);
@@ -279,6 +287,7 @@ mod tests {
             cmd: cmd.iter().map(|s| (*s).into()).collect(),
             start_time: pid as u64,
             steam_app: None,
+            ppid: None,
         }
     }
 

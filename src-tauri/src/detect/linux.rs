@@ -163,6 +163,7 @@ impl SteamRegistry {
             cmd: Vec::new(),
             start_time: first_seen,
             steam_app: Some(app),
+            ppid: None,
         })
     }
 }
@@ -360,6 +361,7 @@ mod tests {
             cmd: cmd.iter().map(|s| (*s).into()).collect(),
             start_time: 1,
             steam_app: None,
+            ppid: None,
         }
     }
 

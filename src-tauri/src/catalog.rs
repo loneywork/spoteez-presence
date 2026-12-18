@@ -29,6 +29,12 @@ pub struct Game {
     /// Steam AppId из `third_party_skus` Discord.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steam: Option<String>,
+    /// `ai` — ИИ-инструмент из списка сервера (`?ai=1`), иначе игра.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Среди ИИ-инструментов выигрывает больший (T3 Code — над агентами, которых он запускает).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,7 +43,16 @@ pub struct Executable {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arguments: Option<String>,
+    /// Имя родительского процесса (`t3` для `caffeinate`, который держит T3 Code).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Подстрока, которой не должно быть в пути процесса (`.app/`: `claude` из Claude.app — не Claude Code).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude: Option<String>,
 }
+
+/// Процессы, которые сами запускают ИИ-агентов: их дети — часть их работы, а не отдельный инструмент.
+const AGENT_HOSTS: [&str; 2] = ["t3", "t3.exe"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
@@ -97,6 +112,7 @@ pub struct Proc {
     /// Steam AppId, если платформенный модуль знает, что процесс — игра Steam (напр. реестр `RunningAppID`).
     /// На всех ОС ещё разбирается `SteamLaunch AppId=N` в аргументах (`reaper` на Linux).
     pub steam_app: Option<String>,
+    pub ppid: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -104,6 +120,9 @@ pub struct GameInfo {
     pub id: String,
     pub name: String,
     pub icon_hash: Option<String>,
+    pub ai: bool,
+    #[serde(skip)]
+    rank: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +136,8 @@ struct Rule {
     game: u32,
     path: Box<str>,
     arguments: Option<Box<str>>,
+    parent: Option<Box<str>>,
+    exclude: Option<Box<str>>,
 }
 
 /// Индекс каталога под одну платформу: правила по последнему компоненту пути и по точному имени.
@@ -150,12 +171,10 @@ impl Matcher {
             let mut used = false;
             for exe in game.executables.iter().filter(|e| platform.accepts_entry(e)) {
                 let name = normalize(exe.name.trim());
-                let arguments = exe
-                    .arguments
-                    .as_deref()
-                    .map(normalize)
-                    .filter(|a| !a.is_empty())
-                    .map(String::into_boxed_str);
+                let opt = |v: &Option<String>| {
+                    v.as_deref().map(normalize).filter(|a| !a.is_empty()).map(String::into_boxed_str)
+                };
+                let (arguments, parent, exclude) = (opt(&exe.arguments), opt(&exe.parent), opt(&exe.exclude));
                 if let Some(exact) = name.strip_prefix('>') {
                     if exact.is_empty() {
                         continue;
@@ -164,6 +183,8 @@ impl Matcher {
                         game: idx,
                         path: exact.into(),
                         arguments,
+                        parent,
+                        exclude,
                     });
                 } else {
                     let base = basename(&name);
@@ -174,6 +195,8 @@ impl Matcher {
                         game: idx,
                         path: name.as_str().into(),
                         arguments,
+                        parent,
+                        exclude,
                     });
                 }
                 used = true;
@@ -187,6 +210,8 @@ impl Matcher {
                     id: game.id.clone(),
                     name: game.name.clone(),
                     icon_hash: game.icon_hash.clone().filter(|h| !h.is_empty()),
+                    ai: game.kind.as_deref() == Some("ai"),
+                    rank: game.rank.unwrap_or(0),
                 });
             }
         }
@@ -201,43 +226,77 @@ impl Matcher {
         self.games.len()
     }
 
-    /// Игра, процесс которой запущен последним; свой процесс игнорируется.
+    #[cfg(test)]
     pub fn detect<'a>(&'a self, procs: &[Proc], self_pid: u32) -> Option<Detected<'a>> {
-        let mut best: Option<(u64, u32, u32)> = None;
+        self.detect_with(procs, self_pid, true)
+    }
+
+    /// Игра выигрывает у ИИ-инструмента; дальше — процесс, запущенный последним. Время запуска — самый
+    /// ранний процесс выбранного (у игры и редактора бывает много процессов). Свой процесс игнорируется.
+    pub fn detect_with<'a>(&'a self, procs: &[Proc], self_pid: u32, with_ai: bool) -> Option<Detected<'a>> {
+        let parents: HashMap<u32, String> = procs
+            .iter()
+            .map(|p| {
+                let exe = p.exe.as_deref().map(normalize);
+                let name = exe.as_deref().map(basename).filter(|n| !n.is_empty()).map(str::to_string);
+                (p.pid, name.unwrap_or_else(|| normalize(&p.name)))
+            })
+            .collect();
+        let mut best: Option<(bool, u8, u64, u32, u32)> = None;
+        let mut earliest: HashMap<u32, u64> = HashMap::new();
         for p in procs {
             if p.pid == self_pid {
                 continue;
             }
-            if let Some(game) = self.match_process(p) {
-                let key = (p.start_time, p.pid, game);
-                if best.is_none_or(|b| (key.0, key.1) > (b.0, b.1)) {
+            let parent = p.ppid.and_then(|pp| parents.get(&pp)).map(String::as_str);
+            if let Some(game) = self.match_process(p, parent, with_ai) {
+                let info = &self.games[game as usize];
+                let key = (!info.ai, info.rank, p.start_time, p.pid, game);
+                if best.is_none_or(|b| key > b) {
                     best = Some(key);
                 }
+                let e = earliest.entry(game).or_insert(p.start_time);
+                *e = (*e).min(p.start_time);
             }
         }
-        best.map(|(started_at, pid, game)| Detected {
+        best.map(|(.., pid, game)| Detected {
             game: &self.games[game as usize],
             pid,
-            started_at,
+            started_at: earliest[&game],
         })
     }
 
-    fn match_process(&self, p: &Proc) -> Option<u32> {
+    fn match_process(&self, p: &Proc, parent: Option<&str>, with_ai: bool) -> Option<u32> {
         let steam = p.steam_app.as_deref().or_else(|| steam_launch_app_id(&p.cmd));
         if let Some(game) = steam.and_then(|id| self.by_steam.get(id)) {
             return Some(*game);
         }
         let cand = Candidates::of(p, self.platform);
         let mut cmdline: Option<String> = None;
-        let mut args_ok = |rule: &Rule| match &rule.arguments {
-            None => true,
-            Some(a) => cmdline
-                .get_or_insert_with(|| normalize(&p.cmd.join(" ")))
-                .contains(&**a),
+        let exe = p.exe.as_deref().map(normalize).unwrap_or_default();
+        let mut ok = |rule: &Rule| {
+            let info = &self.games[rule.game as usize];
+            // Дети T3 Code — его агенты; признак работы самого T3 (rank > 0) тоже его ребёнок.
+            let hosted = info.rank == 0 && rule.parent.is_none() && parent.is_some_and(|n| AGENT_HOSTS.contains(&n));
+            if info.ai && (!with_ai || hosted) {
+                return false;
+            }
+            if rule.parent.as_deref().is_some_and(|want| parent != Some(want)) {
+                return false;
+            }
+            if rule.exclude.as_deref().is_some_and(|x| exe.contains(x)) {
+                return false;
+            }
+            match &rule.arguments {
+                None => true,
+                Some(a) => cmdline
+                    .get_or_insert_with(|| normalize(&p.cmd.join(" ")))
+                    .contains(&**a),
+            }
         };
         for name in &cand.names {
             if let Some(rules) = self.by_exact_name.get(name.as_str()) {
-                if let Some(r) = rules.iter().find(|r| args_ok(r)) {
+                if let Some(r) = rules.iter().find(|r| ok(r)) {
                     return Some(r.game);
                 }
             }
@@ -247,7 +306,7 @@ impl Matcher {
                 continue;
             };
             for r in rules {
-                if path_matches(path, &r.path) && args_ok(r) {
+                if path_matches(path, &r.path) && ok(r) {
                     return Some(r.game);
                 }
             }
@@ -295,6 +354,9 @@ impl Candidates {
             let a = normalize(argv0.trim_matches('"'));
             if a.contains('/') {
                 c.add_path(a);
+            } else if !a.is_empty() {
+                // Нативный Claude Code — файл с именем версии, а запущен как `claude`.
+                c.add_name(a);
             }
         }
         match platform {
@@ -421,6 +483,8 @@ pub fn compress_discord(bytes: &[u8], version: String) -> Result<Catalog, serde_
                         os: e.os?,
                         name: e.name.filter(|n| !n.is_empty())?,
                         arguments: e.arguments.filter(|a| !a.is_empty()),
+                        parent: None,
+                        exclude: None,
                     })
                 })
                 .collect();
@@ -437,6 +501,8 @@ pub fn compress_discord(bytes: &[u8], version: String) -> Result<Catalog, serde_
                 icon_hash: a.icon_hash,
                 executables,
                 steam,
+                kind: None,
+                rank: None,
             })
         })
         .collect();
@@ -477,11 +543,12 @@ impl CatalogStore {
     }
 
     fn data_path(&self) -> PathBuf {
-        self.dir.join("games.json")
+        // v2: каталог с ИИ-инструментами — после обновления скачать заново, не дожидаясь суток.
+        self.dir.join("games-v2.json")
     }
 
     fn meta_path(&self) -> PathBuf {
-        self.dir.join("games.meta.json")
+        self.dir.join("games-v2.meta.json")
     }
 
     fn meta(&self) -> Meta {
@@ -581,9 +648,13 @@ mod tests {
                     os: (*os).into(),
                     name: (*name).into(),
                     arguments: args.map(Into::into),
+                    parent: None,
+                    exclude: None,
                 })
                 .collect(),
             steam: None,
+            kind: None,
+            rank: None,
         }
     }
 
@@ -613,7 +684,100 @@ mod tests {
             cmd: cmd.iter().map(|s| (*s).into()).collect(),
             start_time: start,
             steam_app: None,
+            ppid: None,
         }
+    }
+
+    fn ai_catalog() -> Catalog {
+        let exe = |os: &str, name: &str, args: Option<&str>, parent: Option<&str>, exclude: Option<&str>| Executable {
+            os: os.into(),
+            name: name.into(),
+            arguments: args.map(Into::into),
+            parent: parent.map(Into::into),
+            exclude: exclude.map(Into::into),
+        };
+        let ai = |id: &str, rank: Option<u8>, exes: Vec<Executable>| Game {
+            id: id.into(),
+            name: id.into(),
+            icon_hash: None,
+            executables: exes,
+            steam: None,
+            kind: Some("ai".into()),
+            rank,
+        };
+        let mut c = catalog();
+        c.games.extend([
+            ai("t3", Some(1), vec![
+                exe("linux", ">systemd-inhibit", Some("--who=T3 Code"), None, None),
+                exe("darwin", ">caffeinate", Some("-i -w"), Some("t3"), None),
+                exe("win32", ">powershell.exe", Some("-Namespace T3 -PassThru"), None, None),
+            ]),
+            ai("claude-code", None, vec![
+                exe("linux", ">claude", None, None, None),
+                exe("darwin", ">claude", None, None, Some(".app/")),
+            ]),
+            ai("claude", None, vec![exe("darwin", "claude.app", None, None, None)]),
+            ai("pi", None, vec![exe("linux", ">pi", None, None, None)]),
+            ai("cursor", None, vec![exe("linux", "cursor/cursor", None, None, None)]),
+        ]);
+        c
+    }
+
+    fn child(mut p: Proc, ppid: u32) -> Proc {
+        p.ppid = Some(ppid);
+        p
+    }
+
+    #[test]
+    fn ai_tools() {
+        let m = Matcher::new(&ai_catalog(), Platform::Linux);
+        let t3 = proc(100, "t3", Some("/home/u/.t3/runtime/versions/1/t3"), &["/home/u/.t3/runtime/versions/1/t3", "serve"], 10);
+        let agent = child(proc(101, "pi", Some("/usr/bin/node"), &["pi"], 20), 100);
+        let inhibit = child(
+            proc(102, "systemd-inhibit", Some("/usr/bin/systemd-inhibit"),
+                 &["systemd-inhibit", "--what=idle:sleep", "--who=T3 Code", "--why=Agents are working", "tail"], 30),
+            100,
+        );
+        assert_eq!(detect_id(&m, &[t3.clone(), agent.clone()]), None, "an idle T3 agent is not a separate tool");
+        let d = m.detect(&[t3.clone(), agent.clone(), inhibit.clone()], 1).unwrap();
+        assert_eq!((d.game.id.as_str(), d.game.ai, d.started_at), ("t3", true, 30));
+        let own_pi = proc(103, "pi", Some("/usr/bin/node"), &["pi"], 40);
+        assert_eq!(detect_id(&m, &[t3.clone(), inhibit.clone(), own_pi.clone()]).as_deref(), Some("t3"),
+                   "T3 Code outranks agents in a terminal");
+        assert_eq!(detect_id(&m, std::slice::from_ref(&own_pi)).as_deref(), Some("pi"));
+        let game = proc(104, "factorio", Some("/games/factorio/bin/factorio"), &[], 5);
+        assert_eq!(detect_id(&m, &[inhibit.clone(), own_pi.clone(), game.clone()]).as_deref(), Some("factorio"),
+                   "a game wins over AI tools even if it started earlier");
+        assert_eq!(m.detect_with(&[t3.clone(), inhibit.clone(), own_pi.clone()], 1, false), None, "AI tools hidden");
+
+        // Native Claude Code: the file is named after the version, the process was started as `claude`.
+        let native = proc(105, "2.0.14", Some("/home/u/.local/share/claude/versions/2.0.14"), &["claude"], 50);
+        assert_eq!(detect_id(&m, &[native]).as_deref(), Some("claude-code"));
+
+        // Electron editors: many processes, the session starts with the first one.
+        let editor: Vec<Proc> = (0..3)
+            .map(|i| proc(200 + i, "cursor", Some("/usr/share/cursor/cursor"), &["/usr/share/cursor/cursor"], 60 + i as u64))
+            .collect();
+        let d = m.detect(&editor, 1).unwrap();
+        assert_eq!((d.game.id.as_str(), d.started_at), ("cursor", 60));
+    }
+
+    #[test]
+    fn ai_tools_on_macos_and_windows() {
+        let mac = Matcher::new(&ai_catalog(), Platform::MacOs);
+        let desktop = proc(2, "Claude", Some("/Applications/Claude.app/Contents/MacOS/Claude"), &[], 5);
+        assert_eq!(detect_id(&mac, &[desktop]).as_deref(), Some("claude"), "Claude.app is not Claude Code");
+        let t3 = proc(10, "t3", Some("/Users/u/.t3/runtime/versions/1/t3"), &["t3", "serve"], 1);
+        let held = child(proc(11, "caffeinate", Some("/usr/bin/caffeinate"), &["caffeinate", "-i", "-w", "10"], 7), 10);
+        assert_eq!(detect_id(&mac, &[t3.clone(), held.clone()]).as_deref(), Some("t3"));
+        let other = child(proc(12, "caffeinate", Some("/usr/bin/caffeinate"), &["caffeinate", "-i", "-w", "99"], 8), 99);
+        assert_eq!(detect_id(&mac, &[other]), None, "someone else's caffeinate");
+
+        let win = Matcher::new(&ai_catalog(), Platform::Windows);
+        let ps = proc(20, "powershell.exe", Some(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+                      &["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                        "$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '...'; Wait-Process -Id 5"], 9);
+        assert_eq!(detect_id(&win, &[ps]).as_deref(), Some("t3"));
     }
 
     #[test]

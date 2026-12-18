@@ -19,6 +19,9 @@ pub struct Config {
     /// При автозапуске (`--hidden`) всё же открыть окно — переключатель «Запускать свёрнутым» выключен.
     #[serde(default)]
     pub show_window_on_autostart: bool,
+    /// Не показывать ИИ-инструменты (Claude Code, Cursor, T3 Code…) — только игры.
+    #[serde(default)]
+    pub hide_ai: bool,
 }
 
 pub struct ConfigStore {
@@ -87,6 +90,7 @@ mod tests {
             user: Some(User { id: 1, first_name: "Вася".into(), username: Some("vasya".into()) }),
             paused: true,
             show_window_on_autostart: true,
+            hide_ai: true,
         };
         store.save(&cfg).unwrap();
         assert_eq!(store.load(), cfg);

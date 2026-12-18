@@ -1,6 +1,6 @@
 // Скриншоты окна в headless-браузере с подменой Tauri API: node tools/screenshots.mjs
 // По умолчанию Chromium из кэша Playwright; SCREENSHOT_ENGINE=webkit — WebKit (нужны его зависимости).
-// Пишет docs/screenshots/{welcome,code,connected,subscribe}-{light,dark}.png (360×540, @2x).
+// Пишет docs/screenshots/{welcome,code,connected,subscribe}-{light,dark}.png (360×600, @2x).
 // SCENES=subscribe,code — только эти сцены.
 import { chromium, webkit } from "playwright-core";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -12,7 +12,7 @@ const lang = process.env.SPOTEEZ_LANG || "ru";
 
 const base = {
   version: "0.1.0", lang, os: "linux", phase: "unpaired", pairing: null, pair_error: null, retry_after: null,
-  user: null, game: null, paused: false, start_minimized: true, net_error: false, catalog_ready: true, show_in_groups: true,
+  user: null, game: null, paused: false, start_minimized: true, show_ai: true, net_error: false, catalog_ready: true, show_in_groups: true,
   subscription: null, tray_available: true,
 };
 const now = () => Math.floor(Date.now() / 1000);
@@ -40,7 +40,7 @@ function mock({ state, autostart }) {
 
 const browser = await (process.env.SCREENSHOT_ENGINE === "webkit" ? webkit : chromium).launch();
 for (const scheme of ["light", "dark"]) {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 540 }, deviceScaleFactor: 2, colorScheme: scheme, reducedMotion: "reduce" });
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 600 }, deviceScaleFactor: 2, colorScheme: scheme, reducedMotion: "reduce" });
   for (const [name, state] of Object.entries(scenes).filter(([n]) => !only.length || only.includes(n))) {
     const page = await ctx.newPage();
     await page.addInitScript(mock, { state, autostart: true });

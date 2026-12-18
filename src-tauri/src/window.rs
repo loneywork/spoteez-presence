@@ -163,6 +163,10 @@ async fn handle(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String
             state.set_paused(app, arg_bool(&args, "paused")?);
             Ok(Value::Null)
         }
+        "set_show_ai" => {
+            state.set_show_ai(app, arg_bool(&args, "show")?);
+            Ok(Value::Null)
+        }
         "set_start_minimized" => {
             state.set_start_minimized(app, arg_bool(&args, "minimized")?);
             Ok(Value::Null)
@@ -258,7 +262,7 @@ pub fn run_ui(context: tauri::Context) {
         .setup(|app| {
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("SpoTEEZ Presence")
-                .inner_size(360.0, 540.0)
+                .inner_size(360.0, 600.0)
                 .resizable(false)
                 .maximizable(false)
                 .center()

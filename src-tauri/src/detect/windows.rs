@@ -37,6 +37,7 @@ const FILETIME_UNIX_EPOCH: u64 = 116_444_736_000_000_000;
 const MAX_CMDLINE_BYTES: u32 = 64 * 1024;
 
 struct Known {
+    ppid: u32,
     name: String,
     exe: Option<String>,
     cmd: Vec<String>,
@@ -59,11 +60,12 @@ pub(super) fn processes(_sys: &mut System) -> Vec<Proc> {
     };
     let now = now_secs();
     let mut procs = HashMap::with_capacity(entries.len());
-    for (pid, name) in entries {
-        let known = match st.procs.remove(&pid) {
+    for (pid, name, ppid) in entries {
+        let mut known = match st.procs.remove(&pid) {
             Some(k) if k.name == name => k,
             _ => inspect(pid, name, now),
         };
+        known.ppid = ppid;
         procs.insert(pid, known);
     }
     st.procs = procs;
@@ -85,6 +87,7 @@ pub(super) fn processes(_sys: &mut System) -> Vec<Proc> {
             cmd: k.cmd.clone(),
             start_time: k.start_time,
             steam_app: None,
+            ppid: Some(k.ppid),
         })
         .collect();
     if let Some((id, since)) = st.steam {
@@ -114,7 +117,7 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// pid и имя файла всех процессов, кроме Idle (0) и System (4).
-fn snapshot() -> Option<Vec<(u32, String)>> {
+fn snapshot() -> Option<Vec<(u32, String, u32)>> {
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID_HANDLE_VALUE {
@@ -127,7 +130,7 @@ fn snapshot() -> Option<Vec<(u32, String)>> {
         let mut ok = Process32FirstW(snap, &mut entry);
         while ok != 0 {
             if entry.th32ProcessID > 4 {
-                out.push((entry.th32ProcessID, from_wide(&entry.szExeFile)));
+                out.push((entry.th32ProcessID, from_wide(&entry.szExeFile), entry.th32ParentProcessID));
             }
             ok = Process32NextW(snap, &mut entry);
         }
@@ -150,6 +153,7 @@ fn inspect(pid: u32, name: String, now: u64) -> Known {
     // Без пути сравниваем хотя бы имя: оно совпадёт с правилами каталога без каталогов в пути.
     let exe = exe.filter(|e| !e.is_empty()).or_else(|| Some(name.clone()));
     Known {
+        ppid: 0,
         name,
         exe,
         cmd,

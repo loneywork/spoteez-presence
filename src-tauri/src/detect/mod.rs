@@ -65,6 +65,7 @@ pub(crate) fn collect(sys: &System) -> Vec<Proc> {
                 cmd,
                 start_time: p.start_time(),
                 steam_app: None,
+                ppid: p.parent().map(|pp| pp.as_u32()),
             })
         })
         .collect()

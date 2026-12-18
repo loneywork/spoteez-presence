@@ -17,6 +17,7 @@ pub struct Tray {
 
 struct Texts {
     playing: &'static str,
+    vibing: &'static str,
     idle: &'static str,
     unpaired: &'static str,
     pairing: &'static str,
@@ -32,6 +33,7 @@ fn texts(lang: Lang) -> Texts {
     match lang {
         Lang::Ru => Texts {
             playing: "Играет: ",
+            vibing: "Вайбкодит: ",
             idle: "Ничего не запущено",
             unpaired: "Не подключено",
             pairing: "Ждём подтверждения в Telegram",
@@ -44,6 +46,7 @@ fn texts(lang: Lang) -> Texts {
         },
         Lang::En => Texts {
             playing: "Playing: ",
+            vibing: "Vibe coding: ",
             idle: "Nothing running",
             unpaired: "Not connected",
             pairing: "Waiting for Telegram",
@@ -66,7 +69,7 @@ fn status_text(t: &Texts, s: &Snapshot) -> String {
         Phase::Paired => match &s.game {
             Some(g) => {
                 let name: String = g.name.chars().take(40).collect();
-                format!("{}{}", t.playing, name)
+                format!("{}{}", if g.ai { t.vibing } else { t.playing }, name)
             }
             None => t.idle.into(),
         },

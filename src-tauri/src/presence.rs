@@ -63,6 +63,8 @@ pub struct Playing {
     pub name: String,
     pub icon_hash: Option<String>,
     pub started_at: u64,
+    /// ИИ-инструмент («вайбкодит в …»), а не игра.
+    pub ai: bool,
 }
 
 impl Playing {
@@ -208,6 +210,7 @@ impl Planner {
 
 pub enum Cmd {
     Pause(bool),
+    ShowAi(bool),
     Catalog(Arc<Matcher>),
     /// Повторить пульс сразу (проверка подписки); результат — в канал, если он есть.
     Retry(Option<oneshot::Sender<Check>>),
@@ -228,9 +231,9 @@ impl PresenceHandle {
     }
 }
 
-pub fn start(app: &AppHandle, token: String, paused: bool) -> PresenceHandle {
+pub fn start(app: &AppHandle, token: String, paused: bool, show_ai: bool) -> PresenceHandle {
     let (tx, rx) = mpsc::unbounded_channel();
-    let main = tauri::async_runtime::spawn(run(app.clone(), token, paused, rx));
+    let main = tauri::async_runtime::spawn(run(app.clone(), token, paused, show_ai, rx));
     let catalog = tauri::async_runtime::spawn(catalog_task(app.clone(), tx.clone()));
     PresenceHandle {
         tx,
@@ -287,7 +290,7 @@ fn trim_heap() {
     }
 }
 
-async fn run(app: AppHandle, token: String, mut paused: bool, mut rx: mpsc::UnboundedReceiver<Cmd>) {
+async fn run(app: AppHandle, token: String, mut paused: bool, mut show_ai: bool, mut rx: mpsc::UnboundedReceiver<Cmd>) {
     let state = app.state::<AppState>();
     let api = state.api.clone();
     let self_pid = std::process::id();
@@ -307,11 +310,12 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut rx: mpsc::Unbo
             let t = std::time::Instant::now();
             let procs = d.processes();
             log::debug!("scan: {} processes in {:?}", procs.len(), t.elapsed());
-            let found = m.detect(&procs, self_pid).map(|d| Playing {
+            let found = m.detect_with(&procs, self_pid, show_ai).map(|d| Playing {
                 id: d.game.id.clone(),
                 name: d.game.name.clone(),
                 icon_hash: d.game.icon_hash.clone(),
                 started_at: d.started_at,
+                ai: d.game.ai,
             });
             if !same(found.as_ref(), detected.as_ref()) {
                 log::info!("detected: {:?}", found.as_ref().map(|g| &g.name));
@@ -378,6 +382,10 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut rx: mpsc::Unbo
                     paused = p;
                     planner.set_paused(p);
                 }
+                Some(Cmd::ShowAi(v)) => {
+                    show_ai = v;
+                    next_scan = Instant::now();
+                }
                 Some(Cmd::Retry(done)) => {
                     planner.retry_now();
                     checks.extend(done);
@@ -408,6 +416,7 @@ mod tests {
             name: id.to_uppercase(),
             icon_hash: None,
             started_at: started,
+            ai: false,
         }
     }
 

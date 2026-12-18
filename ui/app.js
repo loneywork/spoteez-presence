@@ -29,13 +29,16 @@ const STRINGS = {
     loading_sub: "Это нужно один раз",
     paused_sub: "Пауза — бот не видит игру",
     playing_for: "В игре {t}",
+    vibing_for: "Вайбкодите {t}",
+    show_ai: "Показывать ИИ-инструменты",
+    show_ai_sub: "Claude Code, Codex, Cursor, T3 Code… — «вайбкодит в»",
     just_started: "Только что запущена",
     net_error: "Нет связи с сервером. Статус обновится, как только связь вернётся.",
     groups_off: "Показ в группах выключен в настройках бота.",
     autostart: "Запускать при входе в систему",
     start_minimized: "Запускать свёрнутым",
     start_minimized_sub: "При входе в систему окно не открывается — программа сразу в трее",
-    close_hint: "Крестик сворачивает окно в трей — программа продолжает работать. Выйти можно через меню значка.",
+    close_hint: "Крестик сворачивает в трей. Выйти — через меню значка.",
     autostart_move: "Перенесите SpoTEEZ Presence в «Программы» и запустите оттуда — тогда автозапуск заработает.",
     pause: "Пауза",
     pause_sub: "Не сообщать боту об играх",
@@ -88,13 +91,16 @@ const STRINGS = {
     loading_sub: "This happens once",
     paused_sub: "Paused — the bot can't see it",
     playing_for: "Playing for {t}",
+    vibing_for: "Vibe coding for {t}",
+    show_ai: "Show AI tools",
+    show_ai_sub: "Claude Code, Codex, Cursor, T3 Code… — “vibe coding in”",
     just_started: "Just started",
     net_error: "Can't reach the server. Your status updates once the connection is back.",
     groups_off: "Showing in groups is turned off in the bot settings.",
     autostart: "Start when I sign in",
     start_minimized: "Start minimized",
     start_minimized_sub: "At sign-in the window stays closed — the app goes straight to the tray",
-    close_hint: "Closing the window keeps the app running in the tray. Quit from the tray icon menu.",
+    close_hint: "Closing the window keeps the app in the tray. Quit from its menu.",
     autostart_move: "Move SpoTEEZ Presence to Applications and open it from there to turn on autostart.",
     pause: "Pause",
     pause_sub: "Don't tell the bot about games",
@@ -227,7 +233,7 @@ function renderPaired(s) {
     if (g) {
       $("now-title").textContent = g.name;
       letter.textContent = g.name.trim().charAt(0).toUpperCase();
-      if (g.icon_hash) {
+      if (g.icon_hash && !g.ai) {
         icon.hidden = false;
         icon.onerror = () => { icon.hidden = true; };
         icon.src = `https://cdn.discordapp.com/app-icons/${encodeURIComponent(g.id)}/${encodeURIComponent(g.icon_hash)}.png?size=96`;
@@ -249,6 +255,7 @@ function renderPaired(s) {
   $("no-tray").hidden = s.tray_available !== false;
   $("tg-pause").checked = s.paused;
   $("tg-minimized").checked = s.start_minimized;
+  $("tg-ai").checked = s.show_ai;
 }
 
 function tickPaired() {
@@ -259,7 +266,7 @@ function tickPaired() {
   else if (state.paused) sub.textContent = t("paused_sub");
   else {
     const e = elapsed(g.started_at);
-    sub.textContent = e ? t("playing_for", { t: e }) : t("just_started");
+    sub.textContent = e ? t(g.ai ? "vibing_for" : "playing_for", { t: e }) : t("just_started");
   }
 }
 
@@ -325,6 +332,7 @@ function bind() {
   );
 
   $("tg-pause").addEventListener("change", (e) => call("set_paused", { paused: e.currentTarget.checked }));
+  $("tg-ai").addEventListener("change", (e) => call("set_show_ai", { show: e.currentTarget.checked }));
   $("tg-minimized").addEventListener("change", (e) =>
     call("set_start_minimized", { minimized: e.currentTarget.checked }));
   $("tg-autostart").addEventListener("change", async (e) => {
