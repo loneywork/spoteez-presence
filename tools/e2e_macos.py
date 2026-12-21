@@ -853,7 +853,7 @@ def scenario(metrics):
         wait(lambda: config().get("token"), 20, "paired again")
         close_browser()
         wait(lambda: "catalog: updated discord-" in (OUT / "app.log").read_text(), 240, "discord fallback")
-        games = json.loads((HOME / "Library/Caches/cc.spoteez.presence/games-v2.json").read_text())["games"]
+        games = json.loads((HOME / "Library/Caches/cc.spoteez.presence/games-v3.json").read_text())["games"]
         log(f"  каталог Discord: {len(games)} игр")
         check(len(games) > 5000, "full catalog")
         steam = start_proc(fake_exe("Steam.AppBundle/Steam/Contents/MacOS", "steam_osx"))

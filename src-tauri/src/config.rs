@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::api::User;
+use crate::catalog::AiMode;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Config {
@@ -22,6 +23,9 @@ pub struct Config {
     /// Не показывать ИИ-инструменты (Claude Code, Cursor, T3 Code…) — только игры.
     #[serde(default)]
     pub hide_ai: bool,
+    /// Как отслеживать T3 Code: пока работают агенты или пока открыт клиент.
+    #[serde(default)]
+    pub ai_mode: AiMode,
     #[serde(default)]
     pub disable_updates: bool,
     /// Программу перезапустило автообновление: стартовать в трей, без окна.
@@ -67,6 +71,13 @@ impl ConfigStore {
     }
 }
 
+impl Config {
+    /// Режим ИИ-инструментов для детекта; `None` — не показывать.
+    pub fn ai(&self) -> Option<AiMode> {
+        (!self.hide_ai).then_some(self.ai_mode)
+    }
+}
+
 fn create_private_dir(dir: &std::path::Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -96,6 +107,7 @@ mod tests {
             paused: true,
             show_window_on_autostart: true,
             hide_ai: true,
+            ai_mode: AiMode::Open,
             disable_updates: true,
             hidden_after_update: false,
         };
@@ -103,6 +115,7 @@ mod tests {
         assert_eq!(store.load(), cfg);
         fs::write(dir.join("nested/config.json"), r#"{"token":"spd_old","paused":false}"#).unwrap();
         assert!(!store.load().show_window_on_autostart, "old configs start minimized");
+        assert_eq!(store.load().ai_mode, AiMode::Agents, "old configs track T3 Code by its agents");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

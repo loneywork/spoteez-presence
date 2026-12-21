@@ -360,6 +360,29 @@ h1 {
 }
 .row-text { display: flex; flex-direction: column; }
 .row-sub { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.row-stack { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 0 12px; cursor: default; }
+
+/* Выбор из двух вариантов */
+.seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--line);
+}
+.seg label { position: relative; cursor: pointer; }
+.seg input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.seg span {
+  display: block;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  text-align: center;
+  color: var(--muted);
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.seg input:checked + span { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Переключатель */
 .switch {
@@ -440,5 +463,6 @@ h1 {
   .pulse { animation: none; }
   .btn:active:not(:disabled) { transform: none; }
   .switch::after { transition: none; }
+  .seg span { transition: none; }
 }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }

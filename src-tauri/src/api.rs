@@ -236,8 +236,8 @@ impl Api {
     }
 
     pub async fn games(&self, etag: Option<&str>) -> Result<GamesResponse, ApiError> {
-        // `ai=1` — вместе с ИИ-инструментами; старые версии получают только игры.
-        let mut rb = self.http.get(self.url("games?ai=1")).timeout(Duration::from_secs(60));
+        // `ai=2` — вместе с ИИ-инструментами и правилами режимов T3 Code; `ai=1` у 0.2.0, без `ai` — только игры.
+        let mut rb = self.http.get(self.url("games?ai=2")).timeout(Duration::from_secs(60));
         if let Some(etag) = etag {
             rb = rb.header(header::IF_NONE_MATCH, etag);
         }

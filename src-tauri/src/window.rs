@@ -17,6 +17,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt;
 use tokio::sync::oneshot;
 
+use crate::catalog::AiMode;
 use crate::state::{AppState, Snapshot, DOCS_URL};
 
 pub const UI_ARG: &str = "--ui";
@@ -169,6 +170,11 @@ async fn handle(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String
         }
         "set_show_ai" => {
             state.set_show_ai(app, arg_bool(&args, "show")?);
+            Ok(Value::Null)
+        }
+        "set_ai_mode" => {
+            let mode = args.get("mode").and_then(Value::as_str).and_then(AiMode::parse).ok_or("bad mode")?;
+            state.set_ai_mode(app, mode);
             Ok(Value::Null)
         }
         "set_start_minimized" => {

@@ -265,6 +265,7 @@ mod tests {
                     arguments: None,
                     parent: None,
                     exclude: None,
+                    mode: None,
                 }],
                 steam: Some("1145360".into()),
                 kind: None,

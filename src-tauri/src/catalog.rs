@@ -29,7 +29,7 @@ pub struct Game {
     /// Steam AppId из `third_party_skus` Discord.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steam: Option<String>,
-    /// `ai` — ИИ-инструмент из списка сервера (`?ai=1`), иначе игра.
+    /// `ai` — ИИ-инструмент из списка сервера (`?ai=2`), иначе игра.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// Среди ИИ-инструментов выигрывает больший (T3 Code — над агентами, которых он запускает).
@@ -49,6 +49,28 @@ pub struct Executable {
     /// Подстрока, которой не должно быть в пути процесса (`.app/`: `claude` из Claude.app — не Claude Code).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<String>,
+    /// Правило работает только в этом режиме отслеживания ИИ (`open` — клиент T3 Code открыт).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+/// Как отслеживать T3 Code: пока работают его агенты (по умолчанию) или пока открыт клиент.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiMode {
+    #[default]
+    Agents,
+    Open,
+}
+
+impl AiMode {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "agents" => Some(AiMode::Agents),
+            "open" => Some(AiMode::Open),
+            _ => None,
+        }
+    }
 }
 
 /// Процессы, которые сами запускают ИИ-агентов: их дети — часть их работы, а не отдельный инструмент.
@@ -138,6 +160,7 @@ struct Rule {
     arguments: Option<Box<str>>,
     parent: Option<Box<str>>,
     exclude: Option<Box<str>>,
+    mode: Option<AiMode>,
 }
 
 /// Индекс каталога под одну платформу: правила по последнему компоненту пути и по точному имени.
@@ -175,6 +198,14 @@ impl Matcher {
                     v.as_deref().map(normalize).filter(|a| !a.is_empty()).map(String::into_boxed_str)
                 };
                 let (arguments, parent, exclude) = (opt(&exe.arguments), opt(&exe.parent), opt(&exe.exclude));
+                // Неизвестный режим — из будущей версии протокола, такое правило не наше.
+                let mode = match exe.mode.as_deref() {
+                    None => None,
+                    Some(s) => match AiMode::parse(s) {
+                        Some(mode) => Some(mode),
+                        None => continue,
+                    },
+                };
                 if let Some(exact) = name.strip_prefix('>') {
                     if exact.is_empty() {
                         continue;
@@ -185,6 +216,7 @@ impl Matcher {
                         arguments,
                         parent,
                         exclude,
+                        mode,
                     });
                 } else {
                     let base = basename(&name);
@@ -197,6 +229,7 @@ impl Matcher {
                         arguments,
                         parent,
                         exclude,
+                        mode,
                     });
                 }
                 used = true;
@@ -228,24 +261,24 @@ impl Matcher {
 
     #[cfg(test)]
     pub fn detect<'a>(&'a self, procs: &[Proc], self_pid: u32) -> Option<Detected<'a>> {
-        self.detect_with(procs, self_pid, true)
+        self.detect_with(procs, self_pid, Some(AiMode::Agents))
     }
 
     /// Главное: игра, а если игры нет — ИИ-инструмент.
     #[cfg(test)]
-    pub fn detect_with<'a>(&'a self, procs: &[Proc], self_pid: u32, with_ai: bool) -> Option<Detected<'a>> {
-        let (game, ai) = self.detect_both(procs, self_pid, with_ai);
+    pub fn detect_with<'a>(&'a self, procs: &[Proc], self_pid: u32, ai_mode: Option<AiMode>) -> Option<Detected<'a>> {
+        let (game, ai) = self.detect_both(procs, self_pid, ai_mode);
         game.or(ai)
     }
 
     /// Игра и ИИ-инструмент по отдельности: в каждом классе — процесс, запущенный последним (среди ИИ —
     /// сначала больший `rank`). Время запуска — самый ранний процесс выбранного (у игры и редактора бывает
-    /// много процессов). Свой процесс игнорируется.
+    /// много процессов). Свой процесс игнорируется. `ai_mode: None` — ИИ-инструменты не показывать.
     pub fn detect_both<'a>(
         &'a self,
         procs: &[Proc],
         self_pid: u32,
-        with_ai: bool,
+        ai_mode: Option<AiMode>,
     ) -> (Option<Detected<'a>>, Option<Detected<'a>>) {
         let parents: HashMap<u32, String> = procs
             .iter()
@@ -262,7 +295,7 @@ impl Matcher {
                 continue;
             }
             let parent = p.ppid.and_then(|pp| parents.get(&pp)).map(String::as_str);
-            if let Some(game) = self.match_process(p, parent, with_ai) {
+            if let Some(game) = self.match_process(p, parent, ai_mode) {
                 let info = &self.games[game as usize];
                 let slot = &mut best[usize::from(info.ai)];
                 let key = (info.rank, p.start_time, p.pid, game);
@@ -283,7 +316,7 @@ impl Matcher {
         (found(best[0]), found(best[1]))
     }
 
-    fn match_process(&self, p: &Proc, parent: Option<&str>, with_ai: bool) -> Option<u32> {
+    fn match_process(&self, p: &Proc, parent: Option<&str>, ai_mode: Option<AiMode>) -> Option<u32> {
         let steam = p.steam_app.as_deref().or_else(|| steam_launch_app_id(&p.cmd));
         if let Some(game) = steam.and_then(|id| self.by_steam.get(id)) {
             return Some(*game);
@@ -295,7 +328,10 @@ impl Matcher {
             let info = &self.games[rule.game as usize];
             // Дети T3 Code — его агенты; признак работы самого T3 (rank > 0) тоже его ребёнок.
             let hosted = info.rank == 0 && rule.parent.is_none() && parent.is_some_and(|n| AGENT_HOSTS.contains(&n));
-            if info.ai && (!with_ai || hosted) {
+            if info.ai && (ai_mode.is_none() || hosted) {
+                return false;
+            }
+            if rule.mode.is_some_and(|m| Some(m) != ai_mode) {
                 return false;
             }
             if rule.parent.as_deref().is_some_and(|want| parent != Some(want)) {
@@ -502,6 +538,7 @@ pub fn compress_discord(bytes: &[u8], version: String) -> Result<Catalog, serde_
                         arguments: e.arguments.filter(|a| !a.is_empty()),
                         parent: None,
                         exclude: None,
+                        mode: None,
                     })
                 })
                 .collect();
@@ -560,12 +597,12 @@ impl CatalogStore {
     }
 
     fn data_path(&self) -> PathBuf {
-        // v2: каталог с ИИ-инструментами — после обновления скачать заново, не дожидаясь суток.
-        self.dir.join("games-v2.json")
+        // v3: каталог `?ai=2` (режимы T3 Code) — после обновления скачать заново, не дожидаясь суток.
+        self.dir.join("games-v3.json")
     }
 
     fn meta_path(&self) -> PathBuf {
-        self.dir.join("games-v2.meta.json")
+        self.dir.join("games-v3.meta.json")
     }
 
     fn meta(&self) -> Meta {
@@ -667,6 +704,7 @@ mod tests {
                     arguments: args.map(Into::into),
                     parent: None,
                     exclude: None,
+                    mode: None,
                 })
                 .collect(),
             steam: None,
@@ -712,7 +750,9 @@ mod tests {
             arguments: args.map(Into::into),
             parent: parent.map(Into::into),
             exclude: exclude.map(Into::into),
+            mode: None,
         };
+        let open = |os: &str, name: &str| Executable { mode: Some("open".into()), ..exe(os, name, None, None, None) };
         let ai = |id: &str, rank: Option<u8>, exes: Vec<Executable>| Game {
             id: id.into(),
             name: id.into(),
@@ -728,6 +768,10 @@ mod tests {
                 exe("linux", ">systemd-inhibit", Some("--who=T3 Code"), None, None),
                 exe("darwin", ">caffeinate", Some("-i -w"), Some("t3"), None),
                 exe("win32", ">powershell.exe", Some("-Namespace T3 -PassThru"), None, None),
+                open("linux", ">t3code"),
+                open("darwin", "t3 code (beta).app"),
+                open("win32", ">t3 code (beta).exe"),
+                Executable { mode: Some("someday".into()), ..exe("win32", ">t3 code (dev).exe", None, None, None) },
             ]),
             ai("claude-code", None, vec![
                 exe("linux", ">claude", None, None, None),
@@ -763,12 +807,12 @@ mod tests {
                    "T3 Code outranks agents in a terminal");
         assert_eq!(detect_id(&m, std::slice::from_ref(&own_pi)).as_deref(), Some("pi"));
         let game = proc(104, "factorio", Some("/games/factorio/bin/factorio"), &[], 5);
-        let (g, ai) = m.detect_both(&[inhibit.clone(), own_pi.clone(), game.clone()], 1, true);
+        let (g, ai) = m.detect_both(&[inhibit.clone(), own_pi.clone(), game.clone()], 1, Some(AiMode::Agents));
         assert_eq!((g.map(|d| d.game.id.as_str()), ai.map(|d| d.game.id.as_str())), (Some("factorio"), Some("t3")),
                    "a game and an AI tool at the same time");
         assert_eq!(detect_id(&m, &[inhibit.clone(), own_pi.clone(), game.clone()]).as_deref(), Some("factorio"),
                    "a game wins over AI tools even if it started earlier");
-        assert_eq!(m.detect_with(&[t3.clone(), inhibit.clone(), own_pi.clone()], 1, false), None, "AI tools hidden");
+        assert_eq!(m.detect_with(&[t3.clone(), inhibit.clone(), own_pi.clone()], 1, None), None, "AI tools hidden");
 
         // Native Claude Code: the file is named after the version, the process was started as `claude`.
         let native = proc(105, "2.0.14", Some("/home/u/.local/share/claude/versions/2.0.14"), &["claude"], 50);
@@ -798,6 +842,32 @@ mod tests {
                       &["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                         "$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '...'; Wait-Process -Id 5"], 9);
         assert_eq!(detect_id(&win, &[ps]).as_deref(), Some("t3"));
+    }
+
+    #[test]
+    fn t3_open_mode() {
+        let exe = r"C:\Users\u\AppData\Local\Programs\t3-code\T3 Code (Beta).exe";
+        let client: Vec<Proc> = (0..2).map(|i| proc(30 + i, "T3 Code (Beta).exe", Some(exe), &[exe], 100 + i as u64)).collect();
+        let win = Matcher::new(&ai_catalog(), Platform::Windows);
+        let id = |mode| win.detect_with(&client, 1, mode).map(|d| (d.game.id.clone(), d.started_at));
+        assert_eq!(id(Some(AiMode::Agents)), None, "an open client is not agents at work");
+        assert_eq!(id(Some(AiMode::Open)), Some(("t3".into(), 100)));
+        assert_eq!(id(None), None, "AI tools hidden");
+        let dev = proc(40, "T3 Code (Dev).exe", Some(r"C:\t3\T3 Code (Dev).exe"), &[], 5);
+        assert_eq!(detect_id(&win, std::slice::from_ref(&dev)), None, "unknown mode is ignored");
+        assert_eq!(win.detect_with(&[dev], 1, Some(AiMode::Open)), None);
+
+        let mac = Matcher::new(&ai_catalog(), Platform::MacOs);
+        let helper = proc(50, "T3 Code (Beta) Helper",
+            Some("/Applications/T3 Code (Beta).app/Contents/Frameworks/T3 Code (Beta) Helper.app/Contents/MacOS/T3 Code (Beta) Helper"), &[], 7);
+        assert_eq!(mac.detect_with(&[helper], 1, Some(AiMode::Open)).map(|d| d.game.id.clone()).as_deref(), Some("t3"));
+
+        let linux = Matcher::new(&ai_catalog(), Platform::Linux);
+        let appimage = proc(60, "t3code", Some("/tmp/.mount_T3-CodXXXX/t3code"), &["/tmp/.mount_T3-CodXXXX/t3code"], 8);
+        let inhibit = proc(61, "systemd-inhibit", Some("/usr/bin/systemd-inhibit"), &["systemd-inhibit", "--who=T3 Code"], 9);
+        assert_eq!(linux.detect_with(std::slice::from_ref(&appimage), 1, Some(AiMode::Open)).map(|d| d.started_at), Some(8));
+        assert_eq!(linux.detect_with(&[appimage, inhibit.clone()], 1, Some(AiMode::Agents)).map(|d| d.started_at), Some(9));
+        assert!(linux.detect_with(&[inhibit], 1, Some(AiMode::Open)).is_some(), "agents at work count when open too");
     }
 
     #[test]

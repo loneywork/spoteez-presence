@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep_until, timeout, Instant};
 
 use crate::api::{ApiError, HeartbeatGame};
-use crate::catalog::{CatalogStore, Matcher, Platform, Refresh};
+use crate::catalog::{AiMode, CatalogStore, Matcher, Platform, Refresh};
 use crate::detect::Detector;
 use crate::state::AppState;
 
@@ -229,7 +229,8 @@ impl Planner {
 
 pub enum Cmd {
     Pause(bool),
-    ShowAi(bool),
+    /// Режим ИИ-инструментов; `None` — не показывать.
+    Ai(Option<AiMode>),
     Catalog(Arc<Matcher>),
     /// Повторить пульс сразу (проверка подписки); результат — в канал, если он есть.
     Retry(Option<oneshot::Sender<Check>>),
@@ -250,9 +251,9 @@ impl PresenceHandle {
     }
 }
 
-pub fn start(app: &AppHandle, token: String, paused: bool, show_ai: bool) -> PresenceHandle {
+pub fn start(app: &AppHandle, token: String, paused: bool, ai_mode: Option<AiMode>) -> PresenceHandle {
     let (tx, rx) = mpsc::unbounded_channel();
-    let main = tauri::async_runtime::spawn(run(app.clone(), token, paused, show_ai, rx));
+    let main = tauri::async_runtime::spawn(run(app.clone(), token, paused, ai_mode, rx));
     let catalog = tauri::async_runtime::spawn(catalog_task(app.clone(), tx.clone()));
     PresenceHandle {
         tx,
@@ -309,7 +310,7 @@ fn trim_heap() {
     }
 }
 
-async fn run(app: AppHandle, token: String, mut paused: bool, mut show_ai: bool, mut rx: mpsc::UnboundedReceiver<Cmd>) {
+async fn run(app: AppHandle, token: String, mut paused: bool, mut ai_mode: Option<AiMode>, mut rx: mpsc::UnboundedReceiver<Cmd>) {
     let state = app.state::<AppState>();
     let api = state.api.clone();
     let self_pid = std::process::id();
@@ -329,7 +330,7 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut show_ai: bool,
             let t = std::time::Instant::now();
             let procs = d.processes();
             log::debug!("scan: {} processes in {:?}", procs.len(), t.elapsed());
-            let (game, ai) = m.detect_both(&procs, self_pid, show_ai);
+            let (game, ai) = m.detect_both(&procs, self_pid, ai_mode);
             let found = match (game, ai) {
                 (Some(g), ai) => Some(Playing { also: ai.map(|a| Box::new(Playing::of(a))), ..Playing::of(g) }),
                 (None, ai) => ai.map(Playing::of),
@@ -403,8 +404,8 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut show_ai: bool,
                     paused = p;
                     planner.set_paused(p);
                 }
-                Some(Cmd::ShowAi(v)) => {
-                    show_ai = v;
+                Some(Cmd::Ai(v)) => {
+                    ai_mode = v;
                     next_scan = Instant::now();
                 }
                 Some(Cmd::Retry(done)) => {

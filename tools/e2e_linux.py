@@ -702,7 +702,7 @@ def main():
         @step("каталог: устаревший кэш → If-None-Match → 304")
         def _():
             nonlocal app
-            meta = CACHE / "games-v2.meta.json"
+            meta = CACHE / "games-v3.meta.json"
             m = json.loads(meta.read_text())
             check(m["etag"], "etag cached")
             m["fetched_at"] = 0
@@ -747,8 +747,8 @@ def main():
                 cs2.kill()
                 app = start_app("--hidden")
                 wait(lambda: "catalog: updated discord-" in (WORK / "app.log").read_text(), 180, "discord fallback")
-                games = json.loads((CACHE / "games-v2.json").read_text())["games"]
-                log(f"  каталог Discord: {len(games)} игр, {(CACHE / 'games-v2.json').stat().st_size // 1024} KiB на диске")
+                games = json.loads((CACHE / "games-v3.json").read_text())["games"]
+                log(f"  каталог Discord: {len(games)} игр, {(CACHE / 'games-v3.json').stat().st_size // 1024} KiB на диске")
                 check(len(games) > 5000, "full catalog")
                 time.sleep(5)
                 metrics.append(measure(app.pid, 60, "фон без окна (полный каталог Discord)"))

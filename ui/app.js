@@ -37,6 +37,11 @@ const STRINGS = {
     auto_updates: "Автообновления",
     show_ai: "Показывать ИИ-инструменты",
     show_ai_sub: "Claude Code, Codex, Cursor, T3 Code… — «вайбкодит в»",
+    t3_mode: "Когда показывать T3 Code",
+    t3_agents: "Работают агенты",
+    t3_open: "Открыто окно",
+    t3_agents_sub: "Только пока агенты работают на этом компьютере. Не появляется — выберите «Открыто окно».",
+    t3_open_sub: "Всё время, пока открыто окно T3 Code. Подходит, если агенты работают на сервере.",
     just_started: "Только что запущена",
     net_error: "Нет связи с сервером. Статус обновится, как только связь вернётся.",
     groups_off: "Показ в группах выключен в настройках бота.",
@@ -104,6 +109,11 @@ const STRINGS = {
     auto_updates: "Automatic updates",
     show_ai: "Show AI tools",
     show_ai_sub: "Claude Code, Codex, Cursor, T3 Code… — “vibe coding in”",
+    t3_mode: "When to show T3 Code",
+    t3_agents: "Agents working",
+    t3_open: "Window open",
+    t3_agents_sub: "Only while agents are working on this computer. Not showing up? Pick “Window open”.",
+    t3_open_sub: "Whenever the T3 Code window is open. Use this if your agents run on a server.",
     just_started: "Just started",
     net_error: "Can't reach the server. Your status updates once the connection is back.",
     groups_off: "Showing in groups is turned off in the bot settings.",
@@ -266,6 +276,9 @@ function renderPaired(s) {
   $("tg-pause").checked = s.paused;
   $("tg-minimized").checked = s.start_minimized;
   $("tg-ai").checked = s.show_ai;
+  $("row-t3").hidden = !s.show_ai;
+  for (const r of document.querySelectorAll('input[name="t3-mode"]')) r.checked = r.value === s.ai_mode;
+  $("t3-mode-sub").textContent = t(s.ai_mode === "open" ? "t3_open_sub" : "t3_agents_sub");
   $("tg-updates").checked = s.updates_enabled !== false;
   const note = $("update-note");
   note.hidden = !s.update;
@@ -358,6 +371,8 @@ function bind() {
   $("tg-pause").addEventListener("change", (e) => call("set_paused", { paused: e.currentTarget.checked }));
   $("tg-updates").addEventListener("change", (e) => call("set_updates_enabled", { enabled: e.target.checked }));
   $("tg-ai").addEventListener("change", (e) => call("set_show_ai", { show: e.currentTarget.checked }));
+  for (const r of document.querySelectorAll('input[name="t3-mode"]'))
+    r.addEventListener("change", (e) => call("set_ai_mode", { mode: e.currentTarget.value }));
   $("tg-minimized").addEventListener("change", (e) =>
     call("set_start_minimized", { minimized: e.currentTarget.checked }));
   $("tg-autostart").addEventListener("change", async (e) => {

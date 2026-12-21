@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use crate::api::{Api, ApiError, PollResult, User};
-use crate::catalog::Platform;
+use crate::catalog::{AiMode, Platform};
 use crate::config::{Config, ConfigStore};
 use crate::presence::{self, Check, Cmd, Playing, PresenceHandle, Subscription};
 use crate::tray;
@@ -75,6 +75,7 @@ pub struct Snapshot {
     pub paused: bool,
     pub start_minimized: bool,
     pub show_ai: bool,
+    pub ai_mode: AiMode,
     pub updates_enabled: bool,
     pub net_error: bool,
     pub catalog_ready: bool,
@@ -294,6 +295,7 @@ impl AppState {
             paused: i.cfg.paused,
             start_minimized: !i.cfg.show_window_on_autostart,
             show_ai: !i.cfg.hide_ai,
+            ai_mode: i.cfg.ai_mode,
             updates_enabled: !i.cfg.disable_updates,
             net_error: i.net_error && paired,
             catalog_ready: i.catalog_ready,
@@ -390,7 +392,7 @@ impl AppState {
             old.stop();
         }
         if let Some(token) = i.cfg.token.clone() {
-            i.presence = Some(presence::start(app, token, i.cfg.paused, !i.cfg.hide_ai));
+            i.presence = Some(presence::start(app, token, i.cfg.paused, i.cfg.ai()));
         }
     }
 
@@ -476,7 +478,20 @@ impl AppState {
             let mut i = self.lock();
             i.cfg.hide_ai = !show;
             if let Some(p) = &i.presence {
-                let _ = p.tx.send(Cmd::ShowAi(show));
+                let _ = p.tx.send(Cmd::Ai(i.cfg.ai()));
+            }
+            i.cfg.clone()
+        };
+        self.save(&cfg);
+        self.publish(app);
+    }
+
+    pub fn set_ai_mode(&self, app: &AppHandle, mode: AiMode) {
+        let cfg = {
+            let mut i = self.lock();
+            i.cfg.ai_mode = mode;
+            if let Some(p) = &i.presence {
+                let _ = p.tx.send(Cmd::Ai(i.cfg.ai()));
             }
             i.cfg.clone()
         };
