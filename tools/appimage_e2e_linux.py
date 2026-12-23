@@ -76,6 +76,7 @@ def main():
 
         @e.step("автозапуск: Exec указывает на файл AppImage, с --hidden")
         def _():
+            e.click(pid, "Настройки")
             e.click(pid, "Запускать при входе в систему")
             new = e.wait(lambda: e.autostart_files() - autostart_before, 5, "desktop file")
             f = next(iter(new))

@@ -177,6 +177,10 @@ async fn handle(app: &AppHandle, cmd: &str, args: Value) -> Result<Value, String
             state.set_ai_mode(app, mode);
             Ok(Value::Null)
         }
+        "set_primary_ai" => {
+            state.set_primary_ai(app, args.get("id").and_then(Value::as_str).map(str::to_string));
+            Ok(Value::Null)
+        }
         "set_start_minimized" => {
             state.set_start_minimized(app, arg_bool(&args, "minimized")?);
             Ok(Value::Null)

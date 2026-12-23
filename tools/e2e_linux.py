@@ -558,7 +558,7 @@ def main():
         def _():
             wait_heartbeat(len(heartbeats()), is_game(CS2), 20, "CS2 again")
             n = len(heartbeats())
-            click(app.pid, "Пауза Не сообщать боту об играх")
+            click(app.pid, "Поставить на паузу")
             wait_heartbeat(n, is_null, 5, "null on pause")
             wait_tray(app.pid, "Пауза")
             check(any(i["label"] == "Продолжить" for i in tray_menu(app.pid)), "tray shows Продолжить")
@@ -568,7 +568,7 @@ def main():
             tray_click(app.pid, "Продолжить")
             wait_heartbeat(n + 1, is_game(CS2), 5, "CS2 after resume")
             wait_tray(app.pid, "Играет: Counter-Strike 2")
-            wait(lambda: not checked(app.pid, "Пауза Не сообщать боту об играх"), 5, "window switch follows tray")
+            wait(lambda: node(app.pid, "Поставить на паузу"), 5, "window button follows tray")
         _()
 
         @step("подписка: 403 → экран и трей, «Открыть канал», «Я подписался», повтор раз в минуту")
@@ -599,11 +599,12 @@ def main():
             click(app.pid, "Я подписался")
             wait_heartbeat(n, is_game(CS2), 5, "CS2 accepted right after the button")
             wait_tray(app.pid, "Играет: Counter-Strike 2")
-            wait_text(app.pid, "Запускать при входе в систему")
+            wait_text(app.pid, "Поставить на паузу")
         _()
 
         @step("автозапуск: переключатель создаёт и удаляет ~/.config/autostart/*.desktop с --hidden")
         def _():
+            click(app.pid, "Настройки")
             click(app.pid, "Запускать при входе в систему")
             new = wait(lambda: autostart_files() - autostart_before, 5, "desktop file")
             f = next(iter(new))
@@ -613,6 +614,7 @@ def main():
             wait(lambda: checked(app.pid, "Запускать при входе в систему"), 5, "switch on")
             click(app.pid, "Запускать при входе в систему")
             wait(lambda: not (autostart_files() - autostart_before), 5, "desktop file removed")
+            click(app.pid, "Назад")
         _()
 
         @step("второй запуск: тот же экземпляр, окно на месте, новый процесс выходит")
@@ -682,6 +684,7 @@ def main():
             mock_post("/_mock/config", {"approve_after": 2})
             pair(app)
             wait_text(app.pid, "@vasya")
+            click(app.pid, "Настройки")
             click(app.pid, "Отвязать компьютер")
             click(app.pid, "Отвязать")
             wait(lambda: mock_state()["devices"]["1"].get("unlinked"), 10, "device unlinked on server")

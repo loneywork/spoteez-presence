@@ -73,6 +73,14 @@ impl AiMode {
     }
 }
 
+/// Настройки показа ИИ-инструментов.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AiPrefs {
+    pub mode: AiMode,
+    /// `id` инструмента, который главнее остальных, пока он запущен; `None` — решает `rank`.
+    pub primary: Option<String>,
+}
+
 /// Процессы, которые сами запускают ИИ-агентов: их дети — часть их работы, а не отдельный инструмент.
 const AGENT_HOSTS: [&str; 2] = ["t3", "t3.exe"];
 
@@ -259,6 +267,11 @@ impl Matcher {
         self.games.len()
     }
 
+    /// ИИ-инструменты, которые бывают на этой ОС, — для выбора главного.
+    pub fn ai_tools(&self) -> Vec<AiTool> {
+        self.games.iter().filter(|g| g.ai).map(|g| AiTool { id: g.id.clone(), name: g.name.clone() }).collect()
+    }
+
     #[cfg(test)]
     pub fn detect<'a>(&'a self, procs: &[Proc], self_pid: u32) -> Option<Detected<'a>> {
         self.detect_with(procs, self_pid, Some(AiMode::Agents))
@@ -267,18 +280,21 @@ impl Matcher {
     /// Главное: игра, а если игры нет — ИИ-инструмент.
     #[cfg(test)]
     pub fn detect_with<'a>(&'a self, procs: &[Proc], self_pid: u32, ai_mode: Option<AiMode>) -> Option<Detected<'a>> {
-        let (game, ai) = self.detect_both(procs, self_pid, ai_mode);
+        let prefs = ai_mode.map(|mode| AiPrefs { mode, primary: None });
+        let (game, ai) = self.detect_both(procs, self_pid, prefs.as_ref());
         game.or(ai)
     }
 
     /// Игра и ИИ-инструмент по отдельности: в каждом классе — процесс, запущенный последним (среди ИИ —
     /// сначала больший `rank`). Время запуска — самый ранний процесс выбранного (у игры и редактора бывает
-    /// много процессов). Свой процесс игнорируется. `ai_mode: None` — ИИ-инструменты не показывать.
+    /// много процессов). Свой процесс игнорируется. `ai: None` — ИИ-инструменты не показывать.
+    /// Выбранный пользователем `primary` важнее любого `rank`.
+    /// Открытый клиент T3 Code и в режиме `Agents` заменяет собой найденный инструмент меньшего `rank`.
     pub fn detect_both<'a>(
         &'a self,
         procs: &[Proc],
         self_pid: u32,
-        ai_mode: Option<AiMode>,
+        ai: Option<&AiPrefs>,
     ) -> (Option<Detected<'a>>, Option<Detected<'a>>) {
         let parents: HashMap<u32, String> = procs
             .iter()
@@ -288,22 +304,30 @@ impl Matcher {
                 (p.pid, name.unwrap_or_else(|| normalize(&p.name)))
             })
             .collect();
+        let priority = |info: &GameInfo| {
+            if info.ai && ai.is_some_and(|a| a.primary.as_ref() == Some(&info.id)) { u8::MAX } else { info.rank }
+        };
         let mut best: [Option<(u8, u64, u32, u32)>; 2] = [None, None];
         let mut earliest: HashMap<u32, u64> = HashMap::new();
+        let mut client: Option<u32> = None;
         for p in procs {
             if p.pid == self_pid {
                 continue;
             }
             let parent = p.ppid.and_then(|pp| parents.get(&pp)).map(String::as_str);
-            if let Some(game) = self.match_process(p, parent, ai_mode) {
-                let info = &self.games[game as usize];
-                let slot = &mut best[usize::from(info.ai)];
-                let key = (info.rank, p.start_time, p.pid, game);
-                if slot.is_none_or(|b| key > b) {
-                    *slot = Some(key);
+            match self.match_process(p, parent, ai) {
+                Some(Match::Running(game)) => {
+                    let info = &self.games[game as usize];
+                    let slot = &mut best[usize::from(info.ai)];
+                    let key = (priority(info), p.start_time, p.pid, game);
+                    if slot.is_none_or(|b| key > b) {
+                        *slot = Some(key);
+                    }
+                    let e = earliest.entry(game).or_insert(p.start_time);
+                    *e = (*e).min(p.start_time);
                 }
-                let e = earliest.entry(game).or_insert(p.start_time);
-                *e = (*e).min(p.start_time);
+                Some(Match::ClientOpen(game)) => client = Some(game),
+                None => {}
             }
         }
         let found = |b: Option<(u8, u64, u32, u32)>| {
@@ -313,25 +337,34 @@ impl Matcher {
                 started_at: earliest[&game],
             })
         };
-        (found(best[0]), found(best[1]))
+        let mut ai = found(best[1]);
+        if let (Some(tool), Some(client)) = (ai.as_mut(), client) {
+            let client = &self.games[client as usize];
+            // Время — от инструмента: сам клиент может быть открыт сутками.
+            if priority(client) > priority(tool.game) {
+                tool.game = client;
+            }
+        }
+        (found(best[0]), ai)
     }
 
-    fn match_process(&self, p: &Proc, parent: Option<&str>, ai_mode: Option<AiMode>) -> Option<u32> {
+    fn match_process(&self, p: &Proc, parent: Option<&str>, ai: Option<&AiPrefs>) -> Option<Match> {
+        let ai_mode = ai.map(|a| a.mode);
         let steam = p.steam_app.as_deref().or_else(|| steam_launch_app_id(&p.cmd));
         if let Some(game) = steam.and_then(|id| self.by_steam.get(id)) {
-            return Some(*game);
+            return Some(Match::Running(*game));
         }
         let cand = Candidates::of(p, self.platform);
         let mut cmdline: Option<String> = None;
+        let mut client: Option<u32> = None;
         let exe = p.exe.as_deref().map(normalize).unwrap_or_default();
         let mut ok = |rule: &Rule| {
             let info = &self.games[rule.game as usize];
             // Дети T3 Code — его агенты; признак работы самого T3 (rank > 0) тоже его ребёнок.
-            let hosted = info.rank == 0 && rule.parent.is_none() && parent.is_some_and(|n| AGENT_HOSTS.contains(&n));
+            // Инструмент, выбранный главным, виден и внутри T3.
+            let primary = ai.is_some_and(|a| a.primary.as_ref() == Some(&info.id));
+            let hosted = !primary && info.rank == 0 && rule.parent.is_none() && parent.is_some_and(|n| AGENT_HOSTS.contains(&n));
             if info.ai && (ai_mode.is_none() || hosted) {
-                return false;
-            }
-            if rule.mode.is_some_and(|m| Some(m) != ai_mode) {
                 return false;
             }
             if rule.parent.as_deref().is_some_and(|want| parent != Some(want)) {
@@ -340,17 +373,24 @@ impl Matcher {
             if rule.exclude.as_deref().is_some_and(|x| exe.contains(x)) {
                 return false;
             }
-            match &rule.arguments {
+            let arguments_match = match &rule.arguments {
                 None => true,
                 Some(a) => cmdline
                     .get_or_insert_with(|| normalize(&p.cmd.join(" ")))
                     .contains(&**a),
+            };
+            if arguments_match && rule.mode.is_some_and(|m| Some(m) != ai_mode) {
+                if rule.mode == Some(AiMode::Open) {
+                    client = Some(rule.game);
+                }
+                return false;
             }
+            arguments_match
         };
         for name in &cand.names {
             if let Some(rules) = self.by_exact_name.get(name.as_str()) {
                 if let Some(r) = rules.iter().find(|r| ok(r)) {
-                    return Some(r.game);
+                    return Some(Match::Running(r.game));
                 }
             }
         }
@@ -360,12 +400,25 @@ impl Matcher {
             };
             for r in rules {
                 if path_matches(path, &r.path) && ok(r) {
-                    return Some(r.game);
+                    return Some(Match::Running(r.game));
                 }
             }
         }
-        None
+        client.map(Match::ClientOpen)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AiTool {
+    pub id: String,
+    pub name: String,
+}
+
+/// Чем оказался процесс: индекс в `Matcher::games`.
+enum Match {
+    Running(u32),
+    /// Клиент T3 Code открыт, но выбран режим «работают агенты».
+    ClientOpen(u32),
 }
 
 /// `…/reaper SteamLaunch AppId=730 -- …`: так Steam запускает каждую игру (нативную и через Proton).
@@ -807,7 +860,7 @@ mod tests {
                    "T3 Code outranks agents in a terminal");
         assert_eq!(detect_id(&m, std::slice::from_ref(&own_pi)).as_deref(), Some("pi"));
         let game = proc(104, "factorio", Some("/games/factorio/bin/factorio"), &[], 5);
-        let (g, ai) = m.detect_both(&[inhibit.clone(), own_pi.clone(), game.clone()], 1, Some(AiMode::Agents));
+        let (g, ai) = m.detect_both(&[inhibit.clone(), own_pi.clone(), game.clone()], 1, Some(&AiPrefs::default()));
         assert_eq!((g.map(|d| d.game.id.as_str()), ai.map(|d| d.game.id.as_str())), (Some("factorio"), Some("t3")),
                    "a game and an AI tool at the same time");
         assert_eq!(detect_id(&m, &[inhibit.clone(), own_pi.clone(), game.clone()]).as_deref(), Some("factorio"),
@@ -845,6 +898,33 @@ mod tests {
     }
 
     #[test]
+    fn primary_ai_tool() {
+        let m = Matcher::new(&ai_catalog(), Platform::Linux);
+        let t3 = proc(100, "t3", Some("/home/u/.t3/runtime/versions/1/t3"), &["t3", "serve"], 10);
+        let hosted = child(proc(101, "claude", Some("/usr/bin/claude"), &["claude"], 20), 100);
+        let inhibit = child(proc(102, "systemd-inhibit", Some("/usr/bin/systemd-inhibit"),
+                                 &["systemd-inhibit", "--who=T3 Code"], 30), 100);
+        let client = proc(103, "t3code", Some("/opt/t3code"), &["t3code"], 5);
+        let cursor = proc(104, "cursor", Some("/usr/share/cursor/cursor"), &[], 40);
+        let pi = proc(105, "pi", Some("/usr/bin/node"), &["pi"], 50);
+        let game = proc(106, "factorio", Some("/games/factorio/bin/factorio"), &[], 1);
+        let id = |primary: &str, procs: &[Proc]| {
+            let prefs = AiPrefs { mode: AiMode::Agents, primary: Some(primary.into()) };
+            m.detect_both(procs, 1, Some(&prefs)).1.map(|d| d.game.id.clone())
+        };
+        let all = [t3, hosted, inhibit, client.clone(), cursor.clone(), pi.clone(), game.clone()];
+        assert_eq!(id("cursor", &all).as_deref(), Some("cursor"), "the chosen tool wins over T3 Code");
+        assert_eq!(id("claude-code", &all).as_deref(), Some("claude-code"), "even when T3 Code runs it");
+        assert_eq!(id("t3", &all).as_deref(), Some("t3"));
+        assert_eq!(id("cursor", &[client.clone(), pi.clone()]).as_deref(), Some("t3"), "not running: as automatic");
+        assert_eq!(id("cursor", &[client, cursor.clone(), pi.clone()]).as_deref(), Some("cursor"));
+        assert_eq!(id("cursor", &[cursor, pi.clone()]).as_deref(), Some("cursor"), "even if started earlier");
+        assert_eq!(id("factorio", &[pi, game]).as_deref(), Some("pi"), "games are not affected");
+        assert_eq!(m.ai_tools().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t3", "claude-code", "pi", "cursor"],
+                   "only tools of this OS");
+    }
+
+    #[test]
     fn t3_open_mode() {
         let exe = r"C:\Users\u\AppData\Local\Programs\t3-code\T3 Code (Beta).exe";
         let client: Vec<Proc> = (0..2).map(|i| proc(30 + i, "T3 Code (Beta).exe", Some(exe), &[exe], 100 + i as u64)).collect();
@@ -861,6 +941,18 @@ mod tests {
         let helper = proc(50, "T3 Code (Beta) Helper",
             Some("/Applications/T3 Code (Beta).app/Contents/Frameworks/T3 Code (Beta) Helper.app/Contents/MacOS/T3 Code (Beta) Helper"), &[], 7);
         assert_eq!(mac.detect_with(&[helper], 1, Some(AiMode::Open)).map(|d| d.game.id.clone()).as_deref(), Some("t3"));
+
+        let main = proc(51, "T3 Code (Beta)", Some("/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)"), &[], 6);
+        let claude = child(proc(52, "claude", Some("/Users/u/.local/bin/claude"), &["claude"], 90), 51);
+        let desktop = proc(53, "Claude", Some("/Applications/Claude.app/Contents/MacOS/Claude"), &[], 95);
+        let agents = |procs: &[Proc]| {
+            mac.detect_with(procs, 1, Some(AiMode::Agents)).map(|d| (d.game.id.clone(), d.started_at))
+        };
+        assert_eq!(agents(std::slice::from_ref(&main)), None, "an open client alone is not agents at work");
+        assert_eq!(agents(&[main.clone(), claude.clone()]), Some(("t3".into(), 90)), "T3 Code instead of its agent");
+        assert_eq!(agents(&[desktop.clone(), claude.clone(), main.clone()]), Some(("t3".into(), 95)));
+        assert_eq!(agents(&[desktop.clone(), claude]), Some(("claude".into(), 95)), "T3 Code is closed");
+        assert_eq!(mac.detect_with(&[main, desktop], 1, None), None, "AI tools hidden");
 
         let linux = Matcher::new(&ai_catalog(), Platform::Linux);
         let appimage = proc(60, "t3code", Some("/tmp/.mount_T3-CodXXXX/t3code"), &["/tmp/.mount_T3-CodXXXX/t3code"], 8);

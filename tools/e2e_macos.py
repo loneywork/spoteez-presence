@@ -757,6 +757,7 @@ def scenario(metrics):
     def _():
         u = ui_pid(core.pid) or wait_window(core.pid)[0]
         check(not launch_agents(), "no launch agents before")
+        press(u, "Настройки")
         press(u, "Запускать при входе в систему", ("AXCheckBox",))
         plist = wait(launch_agents, 10, "launch agent plist")[0]
         text = plist.read_text()
@@ -770,6 +771,7 @@ def scenario(metrics):
              "switch on")
         press(u, "Запускать при входе в систему", ("AXCheckBox",))
         wait(lambda: not launch_agents(), 10, "plist removed")
+        press(u, "Назад")
 
     cs2 = start_proc(cs2_exe)
 
@@ -890,6 +892,7 @@ def dmg_smoke(dmg):
         if not config().get("token"):
             log("  не привязано — переключателя автозапуска нет, проверен только запуск")
         elif str(BIN).startswith("/Volumes/"):
+            press(u, "Настройки")
             press(u, "Запускать при входе в систему", ("AXCheckBox",))
             time.sleep(3)
             check(not launch_agents(), "no launch agent from a disk image")

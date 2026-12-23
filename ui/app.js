@@ -25,33 +25,42 @@ const STRINGS = {
     now: "Сейчас",
     nothing: "Ничего не запущено",
     nothing_sub: "Запустите игру — она появится здесь",
+    nothing_sub_ai: "Запустите игру или ИИ-инструмент",
     loading: "Загружаем каталог игр…",
     loading_sub: "Это нужно один раз",
-    paused_sub: "Пауза — бот не видит игру",
+    paused_title: "Пауза",
+    paused_sub: "Бот не видит, что запущено",
+    pause_on: "Поставить на паузу",
+    pause_off: "Продолжить",
     playing_for: "В игре {t}",
     vibing_for: "Вайбкодите {t}",
-    and_vibing: "и вайбкодите в {name}",
+    settings: "Настройки",
+    back: "Назад",
+    group_show: "Что показывать",
+    group_app: "Программа",
+    primary_ai: "Главный инструмент",
+    primary_ai_text: "Если запущено несколько ИИ-инструментов, бот покажет этот. Когда он закрыт, выбор идёт автоматически.",
+    primary_auto: "Автоматически",
+    primary_auto_sub: "T3 Code, если он открыт, иначе запущенный последним",
     update_auto: "Вышла версия {v} — установится сама, когда вы не в игре.",
     update_manual: "Вышла версия {v}.",
     update_download: "Скачать",
     auto_updates: "Автообновления",
     show_ai: "Показывать ИИ-инструменты",
-    show_ai_sub: "Claude Code, Codex, Cursor, T3 Code… — «вайбкодит в»",
+    show_ai_sub: "В чате будет «вайбкодит в…»",
     t3_mode: "Когда показывать T3 Code",
     t3_agents: "Работают агенты",
     t3_open: "Открыто окно",
-    t3_agents_sub: "Только пока агенты работают на этом компьютере. Не появляется — выберите «Открыто окно».",
-    t3_open_sub: "Всё время, пока открыто окно T3 Code. Подходит, если агенты работают на сервере.",
-    just_started: "Только что запущена",
+    t3_agents_sub: "Пока на этом компьютере работают агенты или запущен другой ИИ-инструмент.",
+    t3_open_sub: "Всё время, пока T3 Code открыт. Подходит, если агенты работают на сервере.",
+    just_started: "Только что запустили",
     net_error: "Нет связи с сервером. Статус обновится, как только связь вернётся.",
     groups_off: "Показ в группах выключен в настройках бота.",
     autostart: "Запускать при входе в систему",
     start_minimized: "Запускать свёрнутым",
-    start_minimized_sub: "При входе в систему окно не открывается — программа сразу в трее",
+    start_minimized_sub: "Без окна, сразу в трей",
     close_hint: "Крестик сворачивает в трей. Выйти — через меню значка.",
     autostart_move: "Перенесите SpoTEEZ Presence в «Программы» и запустите оттуда — тогда автозапуск заработает.",
-    pause: "Пауза",
-    pause_sub: "Не сообщать боту об играх",
     unlink: "Отвязать компьютер",
     unlink_confirm: "Бот перестанет видеть игры с этого компьютера. Подключить снова можно в любой момент.",
     unlink_yes: "Отвязать",
@@ -97,33 +106,42 @@ const STRINGS = {
     now: "Now",
     nothing: "Nothing running",
     nothing_sub: "Launch a game and it shows up here",
+    nothing_sub_ai: "Launch a game or an AI tool",
     loading: "Loading the game list…",
     loading_sub: "This happens once",
-    paused_sub: "Paused — the bot can't see it",
+    paused_title: "Paused",
+    paused_sub: "The bot can't see what's running",
+    pause_on: "Pause",
+    pause_off: "Resume",
     playing_for: "Playing for {t}",
     vibing_for: "Vibe coding for {t}",
-    and_vibing: "and vibe coding in {name}",
+    settings: "Settings",
+    back: "Back",
+    group_show: "What to show",
+    group_app: "App",
+    primary_ai: "Main tool",
+    primary_ai_text: "When several AI tools are running, the bot shows this one. While it is closed, the choice is automatic.",
+    primary_auto: "Automatic",
+    primary_auto_sub: "T3 Code if it is open, otherwise the last one started",
     update_auto: "Version {v} is out — it will install itself when you are not in a game.",
     update_manual: "Version {v} is out.",
     update_download: "Download",
     auto_updates: "Automatic updates",
     show_ai: "Show AI tools",
-    show_ai_sub: "Claude Code, Codex, Cursor, T3 Code… — “vibe coding in”",
+    show_ai_sub: "Chats will say “vibe coding in …”",
     t3_mode: "When to show T3 Code",
     t3_agents: "Agents working",
     t3_open: "Window open",
-    t3_agents_sub: "Only while agents are working on this computer. Not showing up? Pick “Window open”.",
-    t3_open_sub: "Whenever the T3 Code window is open. Use this if your agents run on a server.",
+    t3_agents_sub: "While agents work on this computer or another AI tool is running.",
+    t3_open_sub: "Whenever T3 Code is open. Use this if your agents run on a server.",
     just_started: "Just started",
     net_error: "Can't reach the server. Your status updates once the connection is back.",
     groups_off: "Showing in groups is turned off in the bot settings.",
     autostart: "Start when I sign in",
     start_minimized: "Start minimized",
-    start_minimized_sub: "At sign-in the window stays closed — the app goes straight to the tray",
+    start_minimized_sub: "No window, straight to the tray",
     close_hint: "Closing the window keeps the app in the tray. Quit from its menu.",
     autostart_move: "Move SpoTEEZ Presence to Applications and open it from there to turn on autostart.",
-    pause: "Pause",
-    pause_sub: "Don't tell the bot about games",
     unlink: "Disconnect this computer",
     unlink_confirm: "The bot will stop seeing games from this computer. You can connect again any time.",
     unlink_yes: "Disconnect",
@@ -159,6 +177,7 @@ let screen = "";
 let gameKey = "";
 let ticker = 0;
 let lang = "";
+let toolsKey = "";
 
 function t(key, vars) {
   let s = S[key] ?? key;
@@ -170,6 +189,7 @@ function applyLang(lang) {
   S = STRINGS[lang] || STRINGS.en;
   document.documentElement.lang = lang;
   for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll("[data-i18n-label]")) el.setAttribute("aria-label", t(el.dataset.i18nLabel));
 }
 
 function elapsed(startedAt) {
@@ -190,8 +210,44 @@ function showScreen(name) {
     el.hidden = !on;
     el.classList.toggle("enter", on);
   }
+  showView("home");
+}
+
+function showView(name, focus) {
+  $("screen-paired").dataset.view = name;
+  $("screen-paired").scrollTop = 0;
   $("unlink").dataset.confirm = "false";
   $("unlink-error").hidden = true;
+  if (!focus) return;
+  // Иначе при возврате на главный экран анимации играли бы заново
+  $("screen-paired").classList.remove("enter");
+  $("now").classList.remove("swap");
+  focus.focus({ focusVisible: false });
+}
+
+const AI_ICONS = new Set(["t3code", "claude-code", "codex", "gemini-cli", "opencode", "pi", "aider", "cursor",
+  "windsurf", "antigravity", "kiro", "claude", "chatgpt"]);
+
+function iconUrl(g) {
+  const ai = g.id.startsWith("ai:") ? g.id.slice(3) : "";
+  if (ai) return AI_ICONS.has(ai) ? `img/ai/${ai}.png` : null;
+  return g.icon_hash
+    ? `https://cdn.discordapp.com/app-icons/${encodeURIComponent(g.id)}/${encodeURIComponent(g.icon_hash)}.png?size=96`
+    : null;
+}
+
+function setArt(icon, letter, g) {
+  letter.textContent = g ? g.name.trim().charAt(0).toUpperCase() : "";
+  const url = g && iconUrl(g);
+  icon.hidden = !url;
+  icon.onerror = () => { icon.hidden = true; };
+  if (url) icon.src = url;
+  else icon.removeAttribute("src");
+}
+
+function setTeez(name) {
+  const src = `img/${name}.png`;
+  if ($("teez").getAttribute("src") !== src) $("teez").src = src;
 }
 
 function renderUnpaired(s) {
@@ -238,8 +294,8 @@ function renderPaired(s) {
 
   const now = $("now");
   const g = s.game;
-  const kind = !s.catalog_ready && !g ? "loading" : !g ? "idle" : s.paused ? "paused" : "playing";
-  const key = `${kind}:${g ? g.id + ":" + g.started_at : ""}`;
+  const kind = s.paused ? "paused" : g ? "playing" : s.catalog_ready ? "idle" : "loading";
+  const key = [kind, g, g && g.also].map((x) => (x && x.id ? `${x.id}:${x.started_at}` : x)).join("|");
   if (key !== gameKey) {
     if (gameKey) {
       now.classList.remove("swap");
@@ -248,37 +304,29 @@ function renderPaired(s) {
     }
     gameKey = key;
     now.dataset.state = kind;
-    const icon = $("game-icon");
-    const letter = $("game-letter");
-    if (g) {
-      $("now-title").textContent = g.name;
-      letter.textContent = g.name.trim().charAt(0).toUpperCase();
-      if (g.icon_hash && !g.ai) {
-        icon.hidden = false;
-        icon.onerror = () => { icon.hidden = true; };
-        icon.src = `https://cdn.discordapp.com/app-icons/${encodeURIComponent(g.id)}/${encodeURIComponent(g.icon_hash)}.png?size=96`;
-      } else {
-        icon.hidden = true;
-        icon.removeAttribute("src");
-      }
-    } else {
-      icon.hidden = true;
-      icon.removeAttribute("src");
-      letter.textContent = "";
-      $("now-title").textContent = kind === "loading" ? t("loading") : t("nothing");
-    }
+    setTeez(kind === "loading" ? "teez-think" : kind !== "playing" ? "teez" : g.ai ? "teez-code" : "teez-game");
+    const shown = kind === "playing" ? g : null;
+    $("game-art").hidden = !shown;
+    setArt($("game-icon"), $("game-letter"), shown);
+    $("now-title").textContent = shown ? g.name : t(kind === "paused" ? "paused_title" : kind === "loading" ? "loading" : "nothing");
+    const also = shown && g.also;
+    $("also").hidden = !also;
+    setArt($("also-icon"), $("also-letter"), also);
+    $("also-title").textContent = also ? also.name : "";
   }
   tickPaired();
 
+  $("btn-pause").classList.toggle("resume", s.paused);
+  $("pause-label").textContent = t(s.paused ? "pause_off" : "pause_on");
   $("net-error").hidden = !s.net_error;
   $("groups-off").hidden = s.show_in_groups;
   $("no-tray").hidden = s.tray_available !== false;
-  $("tg-pause").checked = s.paused;
   $("tg-minimized").checked = s.start_minimized;
   $("tg-ai").checked = s.show_ai;
-  $("row-t3").hidden = !s.show_ai;
+  for (const el of document.querySelectorAll("[data-ai-only]")) el.hidden = !s.show_ai;
   for (const r of document.querySelectorAll('input[name="t3-mode"]')) r.checked = r.value === s.ai_mode;
   $("t3-mode-sub").textContent = t(s.ai_mode === "open" ? "t3_open_sub" : "t3_agents_sub");
+  renderTools(s);
   $("tg-updates").checked = s.updates_enabled !== false;
   const note = $("update-note");
   note.hidden = !s.update;
@@ -294,17 +342,65 @@ function renderPaired(s) {
   }
 }
 
+function renderTools(s) {
+  const tools = s.ai_tools || [];
+  const primary = tools.find((x) => x.id === s.primary_ai);
+  $("primary-ai-name").textContent = primary ? primary.name : t("primary_auto");
+  $("btn-primary-ai").parentElement.hidden = !s.show_ai || !tools.length;
+  const key = lang + tools.map((x) => x.id).join();
+  if (key !== toolsKey) {
+    toolsKey = key;
+    $("tools").replaceChildren(...[{ id: "", name: t("primary_auto"), sub: t("primary_auto_sub") }, ...tools].map(toolRow));
+  }
+  for (const r of document.querySelectorAll('input[name="primary-ai"]')) r.checked = r.value === (primary ? primary.id : "");
+}
+
+function toolRow(tool) {
+  const row = document.createElement("label");
+  row.className = "tool";
+  const radio = document.createElement("input");
+  radio.type = "radio";
+  radio.name = "primary-ai";
+  radio.value = tool.id;
+  radio.addEventListener("change", () => call("set_primary_ai", { id: tool.id || null }));
+  const art = document.createElement("span");
+  art.className = "game-art tool-art";
+  art.setAttribute("aria-hidden", "true");
+  const icon = document.createElement("img");
+  icon.alt = "";
+  const letter = document.createElement("span");
+  art.append(icon, letter);
+  if (tool.id) setArt(icon, letter, tool);
+  else icon.src = "teez.svg";
+  const text = document.createElement("span");
+  text.className = "row-text";
+  const name = document.createElement("span");
+  name.textContent = tool.name;
+  text.append(name);
+  if (tool.sub) {
+    const sub = document.createElement("span");
+    sub.className = "row-sub";
+    sub.textContent = tool.sub;
+    text.append(sub);
+  }
+  row.append(radio, art, text);
+  row.insertAdjacentHTML("beforeend", '<svg class="icon check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>');
+  return row;
+}
+
+function activityText(g) {
+  const e = elapsed(g.started_at);
+  return e ? t(g.ai ? "vibing_for" : "playing_for", { t: e }) : t("just_started");
+}
+
 function tickPaired() {
   if (!state || screen !== "paired") return;
   const g = state.game;
   const sub = $("now-sub");
-  if (!g) sub.textContent = !state.catalog_ready ? t("loading_sub") : t("nothing_sub");
-  else if (state.paused) sub.textContent = t("paused_sub");
-  else {
-    const e = elapsed(g.started_at);
-    sub.textContent = (e ? t(g.ai ? "vibing_for" : "playing_for", { t: e }) : t("just_started"))
-      + (g.also ? " · " + t("and_vibing", { name: g.also.name }) : "");
-  }
+  if (state.paused) sub.textContent = t("paused_sub");
+  else if (g) sub.textContent = activityText(g);
+  else sub.textContent = t(!state.catalog_ready ? "loading_sub" : state.show_ai ? "nothing_sub_ai" : "nothing_sub");
+  if (g && g.also) $("also-sub").textContent = activityText(g.also);
 }
 
 function render(s) {
@@ -327,6 +423,12 @@ function render(s) {
   clearInterval(ticker);
   if (s.phase === "pairing") ticker = setInterval(tickPairing, 1000);
   else if (s.phase === "paired" && s.game) ticker = setInterval(tickPaired, 15000);
+}
+
+function goBack() {
+  const view = $("screen-paired").dataset.view;
+  if (view === "primary") showView("settings", $("btn-primary-ai"));
+  else if (view === "settings") showView("home", $("btn-settings"));
 }
 
 async function busy(button, fn) {
@@ -368,7 +470,10 @@ function bind() {
     }),
   );
 
-  $("tg-pause").addEventListener("change", (e) => call("set_paused", { paused: e.currentTarget.checked }));
+  $("btn-pause").addEventListener("click", () => call("set_paused", { paused: !state.paused }));
+  $("btn-settings").addEventListener("click", () => showView("settings", document.querySelector('[data-back="home"]')));
+  $("btn-primary-ai").addEventListener("click", () => showView("primary", document.querySelector('[data-back="settings"]')));
+  for (const el of document.querySelectorAll("[data-back]")) el.addEventListener("click", goBack);
   $("tg-updates").addEventListener("change", (e) => call("set_updates_enabled", { enabled: e.target.checked }));
   $("tg-ai").addEventListener("change", (e) => call("set_show_ai", { show: e.currentTarget.checked }));
   for (const r of document.querySelectorAll('input[name="t3-mode"]'))
@@ -407,7 +512,9 @@ function bind() {
   );
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && $("unlink").dataset.confirm === "true") $("unlink").dataset.confirm = "false";
+    if (e.key !== "Escape" || screen !== "paired") return;
+    if ($("unlink").dataset.confirm === "true") $("unlink").dataset.confirm = "false";
+    else goBack();
   });
   document.addEventListener("contextmenu", (e) => e.preventDefault());
 }

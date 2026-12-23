@@ -11,17 +11,14 @@
   <main id="app" data-screen="">
     <!-- Привязка: приветствие и кнопка -->
     <section class="screen" id="screen-unpaired" hidden>
-      <header class="brand">
-        <img class="mark" src="teez.svg" alt="" width="32" height="32">
-        <span class="brand-name">SpoTEEZ Presence</span>
-      </header>
+      <div class="stage stage-welcome" aria-hidden="true"><img class="teez" src="img/teez-game.png" alt=""></div>
       <div class="body">
         <h1 data-i18n="welcome_title"></h1>
         <p class="lead" data-i18n="welcome_text"></p>
         <ol class="steps">
-          <li><span class="num">1</span><span data-i18n="step1"></span></li>
-          <li><span class="num">2</span><span data-i18n="step2"></span></li>
-          <li><span class="num">3</span><span data-i18n="step3"></span></li>
+          <li data-i18n="step1"></li>
+          <li data-i18n="step2"></li>
+          <li data-i18n="step3"></li>
         </ol>
       </div>
       <div class="actions">
@@ -102,88 +99,131 @@
       </footer>
     </section>
 
-    <!-- Подключено -->
-    <section class="screen" id="screen-paired" hidden>
-      <header class="account">
-        <span class="avatar" id="avatar" aria-hidden="true"></span>
-        <div class="who">
-          <p class="who-name" id="user-name"></p>
-          <p class="who-handle" id="user-handle"></p>
-        </div>
-        <img class="mark mark-small" src="teez.svg" alt="" width="24" height="24">
-      </header>
-
-      <div class="body">
-        <span class="label" data-i18n="now"></span>
-        <div class="now" id="now" data-state="idle">
-          <div class="game-art" id="game-art" aria-hidden="true">
-            <img id="game-icon" alt="" width="48" height="48" hidden>
-            <span id="game-letter"></span>
+    <!-- Подключено: главный экран, настройки, выбор главного инструмента -->
+    <section class="screen" id="screen-paired" data-view="home" hidden>
+      <div class="view" id="view-home">
+        <header class="account">
+          <span class="avatar" id="avatar" aria-hidden="true"></span>
+          <div class="who">
+            <p class="who-name" id="user-name"></p>
+            <p class="who-handle" id="user-handle"></p>
           </div>
-          <div class="now-text" role="status" aria-live="polite">
-            <p class="now-title" id="now-title"></p>
-            <p class="now-sub" id="now-sub"></p>
-          </div>
-        </div>
-        <p class="notice notice-warn" id="net-error" data-i18n="net_error" hidden></p>
-        <p class="notice notice-muted" id="groups-off" data-i18n="groups_off" hidden></p>
-        <p class="notice notice-muted" id="no-tray" data-i18n="no_tray" hidden></p>
-        <p class="notice notice-warn" id="autostart-move" data-i18n="autostart_move" hidden></p>
-        <p class="notice notice-muted" id="update-note" hidden></p>
-
-        <ul class="settings">
-          <li>
-            <label class="row" for="tg-autostart">
-              <span class="row-text"><span data-i18n="autostart"></span></span>
-              <input class="switch" type="checkbox" id="tg-autostart">
-            </label>
-          </li>
-          <li id="row-minimized" hidden>
-            <label class="row" for="tg-minimized">
-              <span class="row-text">
-                <span data-i18n="start_minimized"></span>
-                <span class="row-sub" data-i18n="start_minimized_sub"></span>
-              </span>
-              <input class="switch" type="checkbox" id="tg-minimized">
-            </label>
-          </li>
-          <li>
-            <label class="row" for="tg-ai">
-              <span class="row-text">
-                <span data-i18n="show_ai"></span>
-                <span class="row-sub" data-i18n="show_ai_sub"></span>
-              </span>
-              <input class="switch" type="checkbox" id="tg-ai">
-            </label>
-          </li>
-          <li id="row-t3" hidden>
-            <div class="row row-stack" role="radiogroup" aria-labelledby="t3-mode-title">
-              <span class="row-text">
-                <span id="t3-mode-title" data-i18n="t3_mode"></span>
-                <span class="row-sub" id="t3-mode-sub"></span>
-              </span>
-              <div class="seg">
-                <label><input type="radio" name="t3-mode" value="agents"><span data-i18n="t3_agents"></span></label>
-                <label><input type="radio" name="t3-mode" value="open"><span data-i18n="t3_open"></span></label>
+          <button class="icon-btn" id="btn-settings" type="button" data-i18n-label="settings">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>
+          </button>
+        </header>
+        <div class="body">
+          <div class="now" id="now" data-state="idle">
+            <div class="stage" aria-hidden="true"><img class="teez" id="teez" src="img/teez.png" alt=""></div>
+            <div class="doing" role="status" aria-live="polite">
+              <div class="activity">
+                <span class="game-art" id="game-art" aria-hidden="true">
+                  <img id="game-icon" alt="" hidden>
+                  <span id="game-letter"></span>
+                </span>
+                <div class="now-text">
+                  <p class="now-title" id="now-title"></p>
+                  <p class="now-sub" id="now-sub"></p>
+                </div>
+              </div>
+              <div class="activity" id="also" hidden>
+                <span class="game-art" aria-hidden="true">
+                  <img id="also-icon" alt="" hidden>
+                  <span id="also-letter"></span>
+                </span>
+                <div class="now-text">
+                  <p class="now-title" id="also-title"></p>
+                  <p class="now-sub" id="also-sub"></p>
+                </div>
               </div>
             </div>
-          </li>
-          <li>
-            <label class="row" for="tg-updates">
-              <span class="row-text" data-i18n="auto_updates"></span>
-              <input class="switch" type="checkbox" id="tg-updates">
-            </label>
-          </li>
-          <li>
-            <label class="row" for="tg-pause">
-              <span class="row-text">
-                <span data-i18n="pause"></span>
-                <span class="row-sub" data-i18n="pause_sub"></span>
-              </span>
-              <input class="switch" type="checkbox" id="tg-pause">
-            </label>
-          </li>
-          <li class="unlink" id="unlink" data-confirm="false">
+          </div>
+          <p class="notice notice-warn" id="net-error" data-i18n="net_error" hidden></p>
+          <p class="notice notice-muted" id="groups-off" data-i18n="groups_off" hidden></p>
+          <p class="notice notice-muted" id="no-tray" data-i18n="no_tray" hidden></p>
+          <p class="notice notice-muted" id="update-note" hidden></p>
+        </div>
+        <div class="actions">
+          <button class="btn btn-secondary" id="btn-pause" type="button">
+            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/><path class="i-play" d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.6-6.8a.8.8 0 0 0 0-1.4L9.2 4.5a.8.8 0 0 0-1.2.7Z"/></svg>
+            <span id="pause-label"></span>
+          </button>
+        </div>
+        <footer class="foot">
+          <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button><span class="dot-sep" data-quit-only aria-hidden="true"></span><button class="link" type="button" data-quit data-i18n="quit"></button>
+        </footer>
+      </div>
+
+      <div class="view" id="view-settings">
+        <header class="nav">
+          <button class="icon-btn" type="button" data-back="home" data-i18n-label="back"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+          <h1 data-i18n="settings"></h1>
+        </header>
+        <div class="body">
+          <h2 data-i18n="group_show"></h2>
+          <ul class="settings">
+            <li>
+              <label class="row" for="tg-ai">
+                <span class="row-text">
+                  <span data-i18n="show_ai"></span>
+                <span class="row-sub" data-i18n="show_ai_sub"></span>
+                </span>
+                <input class="switch" type="checkbox" id="tg-ai">
+              </label>
+            </li>
+            <li data-ai-only>
+              <button class="row" id="btn-primary-ai" type="button">
+                <span class="row-text">
+                  <span data-i18n="primary_ai"></span>
+                  <span class="row-sub" id="primary-ai-name"></span>
+                </span>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+              </button>
+            </li>
+            <li data-ai-only id="row-t3">
+              <div class="row row-stack" role="radiogroup" aria-labelledby="t3-mode-title">
+                <span class="row-text">
+                  <span id="t3-mode-title" data-i18n="t3_mode"></span>
+                  <span class="row-sub" id="t3-mode-sub"></span>
+                </span>
+                <div class="seg">
+                  <label><input type="radio" name="t3-mode" value="agents"><span data-i18n="t3_agents"></span></label>
+                  <label><input type="radio" name="t3-mode" value="open"><span data-i18n="t3_open"></span></label>
+                </div>
+              </div>
+            </li>
+          </ul>
+          <h2 data-i18n="group_app"></h2>
+          <ul class="settings">
+            <li>
+              <label class="row" for="tg-autostart">
+                <span class="row-text">
+                  <span data-i18n="autostart"></span>
+                </span>
+                <input class="switch" type="checkbox" id="tg-autostart">
+              </label>
+            </li>
+            <li id="row-minimized" hidden>
+              <label class="row" for="tg-minimized">
+                <span class="row-text">
+                  <span data-i18n="start_minimized"></span>
+                <span class="row-sub" data-i18n="start_minimized_sub"></span>
+                </span>
+                <input class="switch" type="checkbox" id="tg-minimized">
+              </label>
+            </li>
+            <li>
+              <label class="row" for="tg-updates">
+                <span class="row-text">
+                  <span data-i18n="auto_updates"></span>
+                </span>
+                <input class="switch" type="checkbox" id="tg-updates">
+              </label>
+            </li>
+          </ul>
+          <p class="notice notice-warn" id="autostart-move" data-i18n="autostart_move" hidden></p>
+          <p class="close-hint" data-i18n="close_hint"></p>
+          <div class="unlink" id="unlink" data-confirm="false">
             <button class="row link-danger" id="btn-unlink" type="button" data-i18n="unlink"></button>
             <div class="confirm" id="unlink-confirm">
               <p class="confirm-text" data-i18n="unlink_confirm"></p>
@@ -193,13 +233,20 @@
                 <button class="btn btn-ghost btn-small" id="btn-unlink-no" type="button" data-i18n="cancel"></button>
               </div>
             </div>
-          </li>
-        </ul>
-        <p class="close-hint" data-i18n="close_hint"></p>
+          </div>
+        </div>
       </div>
-      <footer class="foot">
-        <span class="version"></span><span class="dot-sep" aria-hidden="true"></span><button class="link" type="button" data-docs data-i18n="docs"></button><span class="dot-sep" data-quit-only aria-hidden="true"></span><button class="link" type="button" data-quit data-i18n="quit"></button>
-      </footer>
+
+      <div class="view" id="view-primary">
+        <header class="nav">
+          <button class="icon-btn" type="button" data-back="settings" data-i18n-label="back"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+          <h1 id="primary-title" data-i18n="primary_ai"></h1>
+        </header>
+        <div class="body">
+          <p class="lead" data-i18n="primary_ai_text"></p>
+          <div class="tools" id="tools" role="radiogroup" aria-labelledby="primary-title"></div>
+        </div>
+      </div>
     </section>
   </main>
   <script src="app.js"></script>

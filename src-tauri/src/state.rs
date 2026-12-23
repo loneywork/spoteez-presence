@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use crate::api::{Api, ApiError, PollResult, User};
-use crate::catalog::{AiMode, Platform};
+use crate::catalog::{AiMode, AiTool, Platform};
 use crate::config::{Config, ConfigStore};
 use crate::presence::{self, Check, Cmd, Playing, PresenceHandle, Subscription};
 use crate::tray;
@@ -76,6 +76,9 @@ pub struct Snapshot {
     pub start_minimized: bool,
     pub show_ai: bool,
     pub ai_mode: AiMode,
+    /// Главный ИИ-инструмент; `None` — автоматически.
+    pub primary_ai: Option<String>,
+    pub ai_tools: Vec<AiTool>,
     pub updates_enabled: bool,
     pub net_error: bool,
     pub catalog_ready: bool,
@@ -99,6 +102,7 @@ struct Inner {
     game: Option<Playing>,
     net_error: bool,
     catalog_ready: bool,
+    ai_tools: Vec<AiTool>,
     show_in_groups: bool,
     subscription: Option<Subscription>,
     tray_missing: bool,
@@ -296,6 +300,8 @@ impl AppState {
             start_minimized: !i.cfg.show_window_on_autostart,
             show_ai: !i.cfg.hide_ai,
             ai_mode: i.cfg.ai_mode,
+            primary_ai: i.cfg.primary_ai.clone(),
+            ai_tools: i.ai_tools.clone(),
             updates_enabled: !i.cfg.disable_updates,
             net_error: i.net_error && paired,
             catalog_ready: i.catalog_ready,
@@ -477,6 +483,24 @@ impl AppState {
         let cfg = {
             let mut i = self.lock();
             i.cfg.hide_ai = !show;
+            if let Some(p) = &i.presence {
+                let _ = p.tx.send(Cmd::Ai(i.cfg.ai()));
+            }
+            i.cfg.clone()
+        };
+        self.save(&cfg);
+        self.publish(app);
+    }
+
+    /// Окно узнает о списке из ближайшего `set_presence`.
+    pub fn set_ai_tools(&self, tools: Vec<AiTool>) {
+        self.lock().ai_tools = tools;
+    }
+
+    pub fn set_primary_ai(&self, app: &AppHandle, id: Option<String>) {
+        let cfg = {
+            let mut i = self.lock();
+            i.cfg.primary_ai = id;
             if let Some(p) = &i.presence {
                 let _ = p.tx.send(Cmd::Ai(i.cfg.ai()));
             }

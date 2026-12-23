@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::api::User;
-use crate::catalog::AiMode;
+use crate::catalog::{AiMode, AiPrefs};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Config {
@@ -26,6 +26,9 @@ pub struct Config {
     /// Как отслеживать T3 Code: пока работают агенты или пока открыт клиент.
     #[serde(default)]
     pub ai_mode: AiMode,
+    /// `id` главного ИИ-инструмента; `None` — автоматически.
+    #[serde(default)]
+    pub primary_ai: Option<String>,
     #[serde(default)]
     pub disable_updates: bool,
     /// Программу перезапустило автообновление: стартовать в трей, без окна.
@@ -72,9 +75,9 @@ impl ConfigStore {
 }
 
 impl Config {
-    /// Режим ИИ-инструментов для детекта; `None` — не показывать.
-    pub fn ai(&self) -> Option<AiMode> {
-        (!self.hide_ai).then_some(self.ai_mode)
+    /// Настройки ИИ-инструментов для детекта; `None` — не показывать.
+    pub fn ai(&self) -> Option<AiPrefs> {
+        (!self.hide_ai).then(|| AiPrefs { mode: self.ai_mode, primary: self.primary_ai.clone() })
     }
 }
 
@@ -108,6 +111,7 @@ mod tests {
             show_window_on_autostart: true,
             hide_ai: true,
             ai_mode: AiMode::Open,
+            primary_ai: Some("ai:cursor".into()),
             disable_updates: true,
             hidden_after_update: false,
         };
