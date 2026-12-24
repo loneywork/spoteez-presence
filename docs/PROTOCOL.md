@@ -111,6 +111,8 @@
 
 В каталог попадают игры с исполняемыми файлами или Steam AppId (`steam`, из `third_party_skus` Discord; у ~10 тыс.
 игр есть только он); записи с `is_launcher: true` выброшены.
+Программы из каталога Windows (`C:\Windows\…`: службы, драйверы) играми не считаются (0.3.1+): `LMS.exe` из
+DriverStore — служба Intel, а не Last Man Standing.
 Иконка: `https://cdn.discordapp.com/app-icons/{id}/{icon_hash}.png?size=64`.
 
 ### ИИ-инструменты — `GET /api/v1/presence/games?ai=2`

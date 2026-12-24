@@ -155,10 +155,20 @@ pub struct GameInfo {
     rank: u8,
 }
 
+/// Процесс, по которому распознана игра. Только для окна и журнала, на сервер не уходит.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Source {
+    /// `0` — игру назвал Steam, самого процесса мы не знаем.
+    pub pid: u32,
+    pub path: String,
+    /// Сработавшее правило каталога.
+    pub rule: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Detected<'a> {
     pub game: &'a GameInfo,
-    pub pid: u32,
+    pub source: Source,
     pub started_at: u64,
 }
 
@@ -169,6 +179,33 @@ struct Rule {
     parent: Option<Box<str>>,
     exclude: Option<Box<str>>,
     mode: Option<AiMode>,
+}
+
+impl Rule {
+    fn source(&self, p: &Proc, matched: &str) -> Source {
+        Source {
+            pid: p.pid,
+            path: original_case(p, matched),
+            rule: match &self.arguments {
+                Some(a) => format!("{} + {a}", self.path),
+                None => self.path.to_string(),
+            },
+        }
+    }
+}
+
+/// Совпавший путь в исходном регистре. Берётся только он: в остальных аргументах бывают токены.
+fn original_case(p: &Proc, matched: &str) -> String {
+    p.exe
+        .iter()
+        .chain(&p.cmd)
+        .find_map(|s| {
+            let lower = normalize(s);
+            let at = lower.find(matched).filter(|_| lower.len() == s.len())?;
+            s.get(at..at + matched.len())
+        })
+        .unwrap_or(matched)
+        .to_string()
 }
 
 /// Индекс каталога под одну платформу: правила по последнему компоненту пути и по точному имени.
@@ -182,6 +219,17 @@ pub struct Matcher {
 
 fn normalize(s: &str) -> String {
     s.to_lowercase().replace('\\', "/")
+}
+
+/// Программа из каталога Windows (службы, драйверы): `c:/windows/…`, `//?/c:/windows/…`,
+/// `/device/harddiskvolume3/windows/…`. Путь уже нормализован.
+fn in_windows_dir(path: &str) -> bool {
+    let path = path.strip_prefix("//?/").unwrap_or(path);
+    let rest = match path.strip_prefix("/device/") {
+        Some(p) => p.split_once('/').map(|(_, rest)| rest),
+        None => path.get(1..).and_then(|p| p.strip_prefix(":/")),
+    };
+    rest.is_some_and(|r| r.starts_with("windows/"))
 }
 
 fn basename(path: &str) -> &str {
@@ -307,7 +355,7 @@ impl Matcher {
         let priority = |info: &GameInfo| {
             if info.ai && ai.is_some_and(|a| a.primary.as_ref() == Some(&info.id)) { u8::MAX } else { info.rank }
         };
-        let mut best: [Option<(u8, u64, u32, u32)>; 2] = [None, None];
+        let mut best: [Option<(Key, Source)>; 2] = [None, None];
         let mut earliest: HashMap<u32, u64> = HashMap::new();
         let mut client: Option<u32> = None;
         for p in procs {
@@ -316,12 +364,12 @@ impl Matcher {
             }
             let parent = p.ppid.and_then(|pp| parents.get(&pp)).map(String::as_str);
             match self.match_process(p, parent, ai) {
-                Some(Match::Running(game)) => {
+                Some(Match::Running(game, source)) => {
                     let info = &self.games[game as usize];
                     let slot = &mut best[usize::from(info.ai)];
                     let key = (priority(info), p.start_time, p.pid, game);
-                    if slot.is_none_or(|b| key > b) {
-                        *slot = Some(key);
+                    if slot.as_ref().is_none_or(|b| key > b.0) {
+                        *slot = Some((key, source));
                     }
                     let e = earliest.entry(game).or_insert(p.start_time);
                     *e = (*e).min(p.start_time);
@@ -330,14 +378,14 @@ impl Matcher {
                 None => {}
             }
         }
-        let found = |b: Option<(u8, u64, u32, u32)>| {
-            b.map(|(.., pid, game)| Detected {
+        let [game, ai] = best.map(|b| {
+            b.map(|((.., game), source)| Detected {
                 game: &self.games[game as usize],
-                pid,
+                source,
                 started_at: earliest[&game],
             })
-        };
-        let mut ai = found(best[1]);
+        });
+        let mut ai = ai;
         if let (Some(tool), Some(client)) = (ai.as_mut(), client) {
             let client = &self.games[client as usize];
             // Время — от инструмента: сам клиент может быть открыт сутками.
@@ -345,21 +393,31 @@ impl Matcher {
                 tool.game = client;
             }
         }
-        (found(best[0]), ai)
+        (game, ai)
     }
 
     fn match_process(&self, p: &Proc, parent: Option<&str>, ai: Option<&AiPrefs>) -> Option<Match> {
         let ai_mode = ai.map(|a| a.mode);
         let steam = p.steam_app.as_deref().or_else(|| steam_launch_app_id(&p.cmd));
-        if let Some(game) = steam.and_then(|id| self.by_steam.get(id)) {
-            return Some(Match::Running(*game));
+        if let Some((id, game)) = steam.and_then(|id| Some((id, self.by_steam.get(id)?))) {
+            let source = Source {
+                pid: if p.steam_app.is_some() { 0 } else { p.pid },
+                path: p.exe.clone().filter(|_| p.steam_app.is_none()).unwrap_or_default(),
+                rule: format!("Steam AppId {id}"),
+            };
+            return Some(Match::Running(*game, source));
         }
         let cand = Candidates::of(p, self.platform);
         let mut cmdline: Option<String> = None;
         let mut client: Option<u32> = None;
         let exe = p.exe.as_deref().map(normalize).unwrap_or_default();
+        let system = in_windows_dir(&exe);
         let mut ok = |rule: &Rule| {
             let info = &self.games[rule.game as usize];
+            // `LMS.exe` из DriverStore — служба Intel, а не Last Man Standing.
+            if system && !info.ai {
+                return false;
+            }
             // Дети T3 Code — его агенты; признак работы самого T3 (rank > 0) тоже его ребёнок.
             // Инструмент, выбранный главным, виден и внутри T3.
             let primary = ai.is_some_and(|a| a.primary.as_ref() == Some(&info.id));
@@ -390,7 +448,8 @@ impl Matcher {
         for name in &cand.names {
             if let Some(rules) = self.by_exact_name.get(name.as_str()) {
                 if let Some(r) = rules.iter().find(|r| ok(r)) {
-                    return Some(Match::Running(r.game));
+                    let path = cand.paths.iter().find(|p| basename(p) == name).unwrap_or(name);
+                    return Some(Match::Running(r.game, r.source(p, path)));
                 }
             }
         }
@@ -400,7 +459,7 @@ impl Matcher {
             };
             for r in rules {
                 if path_matches(path, &r.path) && ok(r) {
-                    return Some(Match::Running(r.game));
+                    return Some(Match::Running(r.game, r.source(p, path)));
                 }
             }
         }
@@ -414,9 +473,12 @@ pub struct AiTool {
     pub name: String,
 }
 
+/// Порядок выбора: приоритет, время запуска, pid, индекс в `Matcher::games`.
+type Key = (u8, u64, u32, u32);
+
 /// Чем оказался процесс: индекс в `Matcher::games`.
 enum Match {
-    Running(u32),
+    Running(u32, Source),
     /// Клиент T3 Code открыт, но выбран режим «работают агенты».
     ClientOpen(u32),
 }
@@ -1143,9 +1205,46 @@ mod tests {
         let older = proc(50, "factorio", Some("/opt/factorio/bin/x64/factorio"), &[], 100);
         let newer = proc(40, "cs2", Some("/s/game/bin/linuxsteamrt64/cs2"), &[], 200);
         let d = m.detect(&[older.clone(), newer.clone()], 1).unwrap();
-        assert_eq!((d.game.id.as_str(), d.pid, d.started_at), ("cs2", 40, 200));
+        assert_eq!((d.game.id.as_str(), d.source.pid, d.started_at), ("cs2", 40, 200));
         let d = m.detect(&[newer, older], 1).unwrap();
         assert_eq!(d.game.id, "cs2");
+    }
+
+    #[test]
+    fn source_names_the_matched_process() {
+        let mut cat = catalog();
+        cat.games[0].steam = Some("730".into());
+        let source = |platform, p: Proc| {
+            let s = Matcher::new(&cat, platform).detect(&[p], 1).unwrap().source;
+            (s.pid, s.path, s.rule)
+        };
+        let win = proc(10, "cs2.exe", Some(r"C:\Steam\Win64\cs2.exe"), &[], 5);
+        assert_eq!(source(Platform::Windows, win), (10, r"C:\Steam\Win64\cs2.exe".into(), "win64/cs2.exe".into()));
+        let wine = proc(11, "cs2.exe", Some("/usr/bin/wine64-preloader"), &[r"Z:\Games\Win64\cs2.exe", "-novid"], 5);
+        assert_eq!(source(Platform::Linux, wine), (11, r"Z:\Games\Win64\cs2.exe".into(), "win64/cs2.exe".into()));
+        let java = proc(12, "java", Some("/usr/lib/JVM/bin/java"),
+                        &["java", "net.minecraft.client.main.Main", "--accessToken", "secret"], 5);
+        assert_eq!(source(Platform::Linux, java),
+                   (12, "/usr/lib/JVM/bin/java".into(), "java + net.minecraft.client.main.main".into()));
+        let registry = Proc { steam_app: Some("730".into()), ..proc(13, "steam", None, &[], 5) };
+        assert_eq!(source(Platform::Linux, registry), (0, String::new(), "Steam AppId 730".into()));
+    }
+
+    #[test]
+    fn windows_system_programs_are_not_games() {
+        let mut c = ai_catalog();
+        c.games.push(game("lms", &[("win32", "lms.exe", None)]));
+        let m = Matcher::new(&c, Platform::Windows);
+        for path in [
+            r"C:\Windows\System32\DriverStore\FileRepository\lms.inf_amd64_84c8651a9ebb25c9\LMS.exe",
+            r"\\?\C:\Windows\System32\LMS.exe",
+            r"\Device\HarddiskVolume3\Windows\System32\LMS.exe",
+        ] {
+            assert_eq!(detect_id(&m, &[proc(10, "LMS.exe", Some(path), &[], 5)]), None, "{path}");
+        }
+        for path in [r"D:\Games\Last Man Standing\LMS.exe", r"D:\Games\Windows\LMS.exe", r"\Device\HarddiskVolume3\Games\LMS.exe"] {
+            assert_eq!(detect_id(&m, &[proc(10, "LMS.exe", Some(path), &[], 5)]).as_deref(), Some("lms"), "{path}");
+        }
     }
 
     #[test]

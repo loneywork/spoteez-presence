@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep_until, timeout, Instant};
 
 use crate::api::{ApiError, HeartbeatGame};
-use crate::catalog::{AiPrefs, CatalogStore, Matcher, Platform, Refresh};
+use crate::catalog::{AiPrefs, CatalogStore, Matcher, Platform, Refresh, Source};
 use crate::detect::Detector;
 use crate::state::AppState;
 
@@ -65,6 +65,7 @@ pub struct Playing {
     pub started_at: u64,
     /// ИИ-инструмент («вайбкодит в …»), а не игра.
     pub ai: bool,
+    pub source: Source,
     /// ИИ-инструмент, открытый одновременно с игрой.
     pub also: Option<Box<Playing>>,
 }
@@ -87,6 +88,7 @@ impl Playing {
             icon_hash: d.game.icon_hash.clone(),
             started_at: d.started_at,
             ai: d.game.ai,
+            source: d.source,
             also: None,
         }
     }
@@ -336,7 +338,7 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut ai_prefs: Opti
                 (None, ai) => ai.map(Playing::of),
             };
             if !same(found.as_ref(), detected.as_ref()) {
-                log::info!("detected: {:?}", found.as_ref().map(|g| &g.name));
+                log::info!("detected: {:?}", found.as_ref().map(|g| (&g.name, &g.source)));
             }
             detected = found;
             next_scan = now + SCAN_EVERY;
@@ -440,6 +442,7 @@ mod tests {
             icon_hash: None,
             started_at: started,
             ai: false,
+            source: Source::default(),
             also: None,
         }
     }

@@ -3308,7 +3308,7 @@ dependencies = [
 
 [[package]]
 name = "spoteez-presence"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "gio",
  "libc",

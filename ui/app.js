@@ -54,6 +54,9 @@ const STRINGS = {
     t3_agents_sub: "Пока на этом компьютере работают агенты или запущен другой ИИ-инструмент.",
     t3_open_sub: "Всё время, пока T3 Code открыт. Подходит, если агенты работают на сервере.",
     just_started: "Только что запустили",
+    process: "Процесс: {name}",
+    process_steam: "Определено через Steam",
+    matched: "Совпало с правилом: {rule}",
     net_error: "Нет связи с сервером. Статус обновится, как только связь вернётся.",
     groups_off: "Показ в группах выключен в настройках бота.",
     autostart: "Запускать при входе в систему",
@@ -135,6 +138,9 @@ const STRINGS = {
     t3_agents_sub: "While agents work on this computer or another AI tool is running.",
     t3_open_sub: "Whenever T3 Code is open. Use this if your agents run on a server.",
     just_started: "Just started",
+    process: "Process: {name}",
+    process_steam: "Reported by Steam",
+    matched: "Matched rule: {rule}",
     net_error: "Can't reach the server. Your status updates once the connection is back.",
     groups_off: "Showing in groups is turned off in the bot settings.",
     autostart: "Start when I sign in",
@@ -181,7 +187,7 @@ let toolsKey = "";
 
 function t(key, vars) {
   let s = S[key] ?? key;
-  for (const [k, v] of Object.entries(vars || {})) s = s.replace(`{${k}}`, v);
+  for (const [k, v] of Object.entries(vars || {})) s = s.replace(`{${k}}`, () => v);
   return s;
 }
 
@@ -250,6 +256,15 @@ function setTeez(name) {
   if ($("teez").getAttribute("src") !== src) $("teez").src = src;
 }
 
+function setSource(id, g) {
+  $(`${id}-source`).hidden = !g;
+  if (!g) return;
+  const { pid, path, rule } = g.source;
+  $(`${id}-process`).textContent = path ? t("process", { name: path.split(/[\\/]/).pop() }) : t("process_steam");
+  $(`${id}-path`).textContent = path && `${path} (PID ${pid})`;
+  $(`${id}-rule`).textContent = t("matched", { rule });
+}
+
 function renderUnpaired(s) {
   const err = $("pair-error");
   if (s.pair_error) {
@@ -303,6 +318,7 @@ function renderPaired(s) {
       now.classList.add("swap");
     }
     gameKey = key;
+    $("now-source").open = $("also-source").open = false;
     now.dataset.state = kind;
     setTeez(kind === "loading" ? "teez-think" : kind !== "playing" ? "teez" : g.ai ? "teez-code" : "teez-game");
     const shown = kind === "playing" ? g : null;
@@ -314,6 +330,8 @@ function renderPaired(s) {
     setArt($("also-icon"), $("also-letter"), also);
     $("also-title").textContent = also ? also.name : "";
   }
+  setSource("now", kind === "playing" ? g : null);
+  setSource("also", kind === "playing" ? g.also : null);
   tickPaired();
 
   $("btn-pause").classList.toggle("resume", s.paused);
