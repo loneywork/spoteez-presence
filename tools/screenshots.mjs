@@ -1,6 +1,6 @@
 // Скриншоты окна в headless-браузере с подменой Tauri API: node tools/screenshots.mjs
 // По умолчанию Chromium из кэша Playwright; SCREENSHOT_ENGINE=webkit — WebKit (нужны его зависимости).
-// Пишет docs/screenshots/{welcome,code,connected,ai,both,idle,paused,settings,primary,subscribe}-{light,dark}.png (360×600, @2x).
+// Пишет docs/screenshots/{welcome,code,connected,ai,both,call,gamecall,idle,paused,settings,primary,subscribe}-{light,dark}.png (360×600, @2x).
 // SCENES=subscribe,code — только эти сцены.
 import { chromium, webkit } from "playwright-core";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,7 +15,7 @@ const tools = [["t3code", "T3 Code"], ["claude-code", "Claude Code"], ["codex", 
   ["antigravity", "Antigravity"], ["kiro", "Kiro"], ["claude", "Claude"], ["chatgpt", "ChatGPT"]]
   .map(([id, name]) => ({ id: `ai:${id}`, name }));
 const base = {
-  version: "0.3.1", lang, os: "linux", phase: "unpaired", pairing: null, pair_error: null, retry_after: null,
+  version: "0.4.0", lang, os: "linux", phase: "unpaired", pairing: null, pair_error: null, retry_after: null,
   user: null, game: null, call: null, show_calls: false, paused: false, start_minimized: true, show_ai: true, ai_mode: "agents", primary_ai: null, ai_tools: tools, updates_enabled: true, net_error: false, catalog_ready: true, show_in_groups: true,
   subscription: null, tray_available: true,
 };
