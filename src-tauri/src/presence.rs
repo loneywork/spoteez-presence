@@ -74,11 +74,7 @@ impl Playing {
     fn same(&self, other: &Playing) -> bool {
         self.id == other.id
             && self.started_at == other.started_at
-            && match (&self.also, &other.also) {
-                (None, None) => true,
-                (Some(a), Some(b)) => a.same(b),
-                _ => false,
-            }
+            && same(self.also.as_deref(), other.also.as_deref(), Playing::same)
     }
 
     fn of(d: crate::catalog::Detected<'_>) -> Self {
@@ -94,10 +90,29 @@ impl Playing {
     }
 }
 
-fn same(a: Option<&Playing>, b: Option<&Playing>) -> bool {
+/// Всё, что уходит в одном пульсе.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Activity {
+    pub playing: Option<Playing>,
+    /// Людей в звонке Discord вместе с пользователем.
+    pub call: Option<u32>,
+}
+
+impl Activity {
+    /// `None` — ничего не запущено и звонка нет.
+    fn new(playing: Option<Playing>, call: Option<u32>) -> Option<Self> {
+        (playing.is_some() || call.is_some()).then_some(Activity { playing, call })
+    }
+
+    fn same(&self, other: &Activity) -> bool {
+        self.call == other.call && same(self.playing.as_ref(), other.playing.as_ref(), Playing::same)
+    }
+}
+
+fn same<T>(a: Option<&T>, b: Option<&T>, eq: impl Fn(&T, &T) -> bool) -> bool {
     match (a, b) {
         (None, None) => true,
-        (Some(a), Some(b)) => a.same(b),
+        (Some(a), Some(b)) => eq(a, b),
         _ => false,
     }
 }
@@ -106,7 +121,7 @@ fn same(a: Option<&Playing>, b: Option<&Playing>) -> bool {
 #[derive(Debug)]
 pub struct Planner {
     /// То, что сервер знает после последнего успешного пульса.
-    reported: Option<Playing>,
+    reported: Option<Activity>,
     last_ok: Option<Instant>,
     interval: Duration,
     retry_at: Option<Instant>,
@@ -135,18 +150,18 @@ impl Default for Planner {
 }
 
 impl Planner {
-    fn pending(&self, want: Option<&Playing>) -> bool {
+    fn pending(&self, want: Option<&Activity>) -> bool {
         if self.force {
             return true;
         }
         if self.blocked {
             return !self.paused;
         }
-        !same(want, self.reported.as_ref()) || want.is_some()
+        !same(want, self.reported.as_ref(), Activity::same) || want.is_some()
     }
 
     /// `Some(x)` — отправить пульс `x` (`None` внутри — «ничего не запущено»).
-    pub fn decide(&self, now: Instant, want: Option<&Playing>) -> Option<Option<Playing>> {
+    pub fn decide(&self, now: Instant, want: Option<&Activity>) -> Option<Option<Activity>> {
         if !self.pending(want) {
             return None;
         }
@@ -159,7 +174,7 @@ impl Planner {
         if self.blocked {
             return Some(want.cloned());
         }
-        if !same(want, self.reported.as_ref()) {
+        if !same(want, self.reported.as_ref(), Activity::same) {
             return Some(want.cloned());
         }
         let due = self.last_ok.is_none_or(|t| now >= t + self.interval);
@@ -167,7 +182,7 @@ impl Planner {
     }
 
     /// Ближайший момент, когда `decide` может вернуть отправку.
-    pub fn next_due(&self, now: Instant, want: Option<&Playing>) -> Option<Instant> {
+    pub fn next_due(&self, now: Instant, want: Option<&Activity>) -> Option<Instant> {
         if !self.pending(want) {
             return None;
         }
@@ -177,13 +192,13 @@ impl Planner {
         if let Some(t) = self.retry_at.filter(|t| *t > now) {
             return Some(t);
         }
-        if self.blocked || !same(want, self.reported.as_ref()) {
+        if self.blocked || !same(want, self.reported.as_ref(), Activity::same) {
             return Some(now);
         }
         Some(self.last_ok.map_or(now, |t| t + self.interval))
     }
 
-    pub fn on_success(&mut self, now: Instant, sent: Option<Playing>, interval_secs: u64) {
+    pub fn on_success(&mut self, now: Instant, sent: Option<Activity>, interval_secs: u64) {
         self.reported = sent;
         self.last_ok = Some(now);
         self.interval = Duration::from_secs(interval_secs.clamp(5, 300));
@@ -220,11 +235,11 @@ impl Planner {
     }
 
     /// Есть неотправленный пульс после ошибки сети.
-    pub fn failing(&self, want: Option<&Playing>) -> bool {
+    pub fn failing(&self, want: Option<&Activity>) -> bool {
         self.failures > 0 && self.pending(want)
     }
 
-    pub fn reported(&self) -> Option<&Playing> {
+    pub fn reported(&self) -> Option<&Activity> {
         self.reported.as_ref()
     }
 }
@@ -234,6 +249,8 @@ pub enum Cmd {
     /// Настройки ИИ-инструментов; `None` — не показывать.
     Ai(Option<AiPrefs>),
     Catalog(Arc<Matcher>),
+    /// Людей в звонке Discord; `None` — звонка нет.
+    Call(Option<u32>),
     /// Повторить пульс сразу (проверка подписки); результат — в канал, если он есть.
     Retry(Option<oneshot::Sender<Check>>),
     /// Выход из программы: один `null`, если сервер считает, что игра идёт.
@@ -242,7 +259,7 @@ pub enum Cmd {
 
 pub struct PresenceHandle {
     pub tx: mpsc::UnboundedSender<Cmd>,
-    tasks: [tauri::async_runtime::JoinHandle<()>; 2],
+    tasks: [tauri::async_runtime::JoinHandle<()>; 3],
 }
 
 impl PresenceHandle {
@@ -257,9 +274,10 @@ pub fn start(app: &AppHandle, token: String, paused: bool, ai: Option<AiPrefs>) 
     let (tx, rx) = mpsc::unbounded_channel();
     let main = tauri::async_runtime::spawn(run(app.clone(), token, paused, ai, rx));
     let catalog = tauri::async_runtime::spawn(catalog_task(app.clone(), tx.clone()));
+    let call = tauri::async_runtime::spawn(crate::discord::watch(app.clone(), tx.clone()));
     PresenceHandle {
         tx,
-        tasks: [main, catalog],
+        tasks: [main, catalog, call],
     }
 }
 
@@ -321,6 +339,7 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut ai_prefs: Opti
     let mut planner = Planner::default();
     planner.set_paused(paused);
     let mut detected: Option<Playing> = None;
+    let mut call: Option<u32> = None;
     let mut subscription: Option<Subscription> = None;
     let mut checks: Vec<oneshot::Sender<Check>> = Vec::new();
     let mut next_scan = Instant::now();
@@ -337,14 +356,14 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut ai_prefs: Opti
                 (Some(g), ai) => Some(Playing { also: ai.map(|a| Box::new(Playing::of(a))), ..Playing::of(g) }),
                 (None, ai) => ai.map(Playing::of),
             };
-            if !same(found.as_ref(), detected.as_ref()) {
+            if !same(found.as_ref(), detected.as_ref(), Playing::same) {
                 log::info!("detected: {:?}", found.as_ref().map(|g| (&g.name, &g.source)));
             }
             detected = found;
             next_scan = now + SCAN_EVERY;
         }
 
-        let want = if paused { None } else { detected.clone() };
+        let want = if paused { None } else { Activity::new(detected.clone(), call) };
         if let Some(send) = planner.decide(now, want.as_ref()) {
             fn item(g: &Playing) -> HeartbeatGame<'_> {
                 HeartbeatGame {
@@ -353,11 +372,12 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut ai_prefs: Opti
                     icon_hash: g.icon_hash.as_deref(),
                 }
             }
-            let game = send.as_ref().map(item);
-            let ai = send.as_ref().and_then(|g| g.also.as_deref()).map(|a| (item(a), a.started_at));
-            match api.heartbeat(&token, game, send.as_ref().map(|g| g.started_at), ai).await {
+            let playing = send.as_ref().and_then(|a| a.playing.as_ref());
+            let people = send.as_ref().and_then(|a| a.call);
+            let ai = playing.and_then(|g| g.also.as_deref()).map(|a| (item(a), a.started_at));
+            match api.heartbeat(&token, playing.map(item), playing.map(|g| g.started_at), ai, people).await {
                 Ok(interval) => {
-                    log::info!("heartbeat ok: {:?}", send.as_ref().map(|g| &g.name));
+                    log::info!("heartbeat ok: {:?}, call {people:?}", playing.map(|g| &g.name));
                     planner.on_success(Instant::now(), send, interval);
                     subscription = None;
                     reply(&mut checks, Check::Subscribed);
@@ -388,6 +408,7 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut ai_prefs: Opti
         state.set_presence(
             &app,
             detected.clone(),
+            call,
             planner.failing(want.as_ref()),
             matcher.is_some(),
             subscription.clone(),
@@ -410,6 +431,7 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut ai_prefs: Opti
                     ai_prefs = v;
                     next_scan = Instant::now();
                 }
+                Some(Cmd::Call(people)) => call = people,
                 Some(Cmd::Retry(done)) => {
                     planner.retry_now();
                     checks.extend(done);
@@ -421,7 +443,7 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut ai_prefs: Opti
                 }
                 Some(Cmd::Shutdown(done)) => {
                     if planner.reported().is_some() {
-                        let _ = timeout(Duration::from_secs(3), api.heartbeat(&token, None, None, None)).await;
+                        let _ = timeout(Duration::from_secs(3), api.heartbeat(&token, None, None, None, None)).await;
                     }
                     let _ = done.send(());
                     return;
@@ -435,8 +457,8 @@ async fn run(app: AppHandle, token: String, mut paused: bool, mut ai_prefs: Opti
 mod tests {
     use super::*;
 
-    fn g(id: &str, started: u64) -> Playing {
-        Playing {
+    fn g(id: &str, started: u64) -> Activity {
+        let playing = Playing {
             id: id.into(),
             name: id.to_uppercase(),
             icon_hash: None,
@@ -444,7 +466,8 @@ mod tests {
             ai: false,
             source: Source::default(),
             also: None,
-        }
+        };
+        Activity { playing: Some(playing), call: None }
     }
 
     fn secs(s: u64) -> Duration {
@@ -504,6 +527,24 @@ mod tests {
         assert_eq!(p.decide(t0 + secs(1), Some(&dota)), Some(Some(dota)));
         let restarted = g("cs", 200);
         assert_eq!(p.decide(t0 + secs(1), Some(&restarted)), Some(Some(restarted)));
+    }
+
+    #[test]
+    fn a_call_is_sent_alone_or_with_a_game_and_again_when_people_change() {
+        assert_eq!(Activity::new(None, None), None);
+        let mut p = Planner::default();
+        let t0 = Instant::now();
+        let call = Activity::new(None, Some(2)).unwrap();
+        assert_eq!(p.decide(t0, Some(&call)), Some(Some(call.clone())), "no game is needed");
+        p.on_success(t0, Some(call.clone()), 30);
+        assert_eq!(p.decide(t0 + secs(15), Some(&call)), None);
+        let more = Activity { call: Some(3), ..call };
+        assert_eq!(p.decide(t0 + secs(15), Some(&more)), Some(Some(more.clone())), "someone joined");
+        p.on_success(t0 + secs(15), Some(more), 30);
+        let game = Activity { call: Some(3), ..g("cs", 100) };
+        assert_eq!(p.decide(t0 + secs(16), Some(&game)), Some(Some(game.clone())));
+        p.on_success(t0 + secs(16), Some(game), 30);
+        assert_eq!(p.decide(t0 + secs(17), Some(&g("cs", 100))), Some(Some(g("cs", 100))), "the call ended, the game goes on");
     }
 
     #[test]

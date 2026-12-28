@@ -247,12 +247,13 @@ class Handler(BaseHTTPRequestHandler):
                                         "url": m.args.channel_url})
             with m.lock:
                 m.heartbeats.append({"t": round(time.time(), 1), "device": dev, "game": game,
-                                     "started_at": b.get("started_at")})
+                                     "started_at": b.get("started_at"), "call": b.get("call")})
                 if game:
                     m.sessions[dev] = {"game": game, "started_at": b.get("started_at"), "last": time.time()}
                 else:
                     m.sessions.pop(dev, None)
-            log(f"heartbeat device {dev}: " + (f"{game['name']} (id {game['id']}, started {b.get('started_at')})" if game else "null"))
+            log(f"heartbeat device {dev}: " + (f"{game['name']} (id {game['id']}, started {b.get('started_at')})" if game else "null")
+                + (f", call {b['call']}" if b.get("call") else ""))
             return self.reply(200, {"ok": True, "interval": m.args.interval})
         if url.path == "/_mock/revoke":
             with m.lock:

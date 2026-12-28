@@ -9,6 +9,7 @@ use serde_json::json;
 
 pub const DEFAULT_BASE: &str = "https://api.spoteez.cc";
 const DISCORD_DETECTABLE: &str = "https://discord.com/api/v9/applications/detectable";
+const DISCORD_TOKEN: &str = "https://streamkit.discord.com/overlay/token";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
@@ -209,22 +210,23 @@ impl Api {
         game: Option<HeartbeatGame<'_>>,
         started_at: Option<u64>,
         ai: Option<(HeartbeatGame<'_>, u64)>,
+        call: Option<u32>,
     ) -> Result<u64, ApiError> {
         #[derive(Deserialize)]
         struct Ok_ {
             #[serde(default)]
             interval: Option<u64>,
         }
-        let rb = self
-            .http
-            .post(self.url("heartbeat"))
-            .bearer_auth(token)
-            .json(&match ai {
-                // ИИ-инструмент рядом с игрой (`game` — игра); только ИИ-инструмент уходит в `game`.
-                Some((ai, ai_started_at)) => json!({"game": game, "started_at": started_at,
-                                                    "ai": ai, "ai_started_at": ai_started_at}),
-                None => json!({"game": game, "started_at": started_at}),
-            });
+        let mut body = json!({"game": game, "started_at": started_at});
+        // ИИ-инструмент рядом с игрой (`game` — игра); только ИИ-инструмент уходит в `game`.
+        if let Some((ai, ai_started_at)) = ai {
+            body["ai"] = json!(ai);
+            body["ai_started_at"] = ai_started_at.into();
+        }
+        if let Some(people) = call {
+            body["call"] = json!({"app": "discord", "people": people});
+        }
+        let rb = self.http.post(self.url("heartbeat")).bearer_auth(token).json(&body);
         let resp = Self::send(rb).await?;
         let body: Ok_ = resp.json().await.unwrap_or(Ok_ { interval: None });
         Ok(body.interval.unwrap_or(30))
@@ -252,6 +254,16 @@ impl Api {
             .map(str::to_string);
         let body = resp.bytes().await?.to_vec();
         Ok(GamesResponse::Fresh { body, etag })
+    }
+
+    /// Код из окна согласия Discord → токен для локального RPC (`discord.rs`).
+    pub async fn discord_token(&self, code: &str) -> Result<String, ApiError> {
+        #[derive(Deserialize)]
+        struct Token {
+            access_token: String,
+        }
+        let rb = self.http.post(DISCORD_TOKEN).json(&json!({"code": code}));
+        Ok(Self::send(rb).await?.json::<Token>().await?.access_token)
     }
 
     pub async fn discord_detectable(&self) -> Result<Vec<u8>, ApiError> {

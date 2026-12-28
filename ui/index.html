@@ -116,7 +116,7 @@
           <div class="now" id="now" data-state="idle">
             <div class="stage" aria-hidden="true"><img class="teez" id="teez" src="img/teez.png" alt=""></div>
             <div class="doing" role="status" aria-live="polite">
-              <div class="activity">
+              <div class="activity" id="main-activity">
                 <span class="game-art" id="game-art" aria-hidden="true">
                   <img id="game-icon" alt="" hidden>
                   <span id="game-letter"></span>
@@ -144,6 +144,15 @@
                     <p id="also-path"></p>
                     <p id="also-rule"></p>
                   </details>
+                </div>
+              </div>
+              <div class="activity" id="call" hidden>
+                <span class="game-art" aria-hidden="true">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13.5" width="4.5" height="6.5" rx="1.8"/><rect x="16.5" y="13.5" width="4.5" height="6.5" rx="1.8"/></svg>
+                </span>
+                <div class="now-text">
+                  <p class="now-title" data-i18n="call_title"></p>
+                  <p class="now-sub" id="call-sub"></p>
                 </div>
               </div>
             </div>
@@ -201,6 +210,16 @@
                   <label><input type="radio" name="t3-mode" value="open"><span data-i18n="t3_open"></span></label>
                 </div>
               </div>
+            </li>
+            <li>
+              <label class="row" for="tg-calls">
+                <span class="row-text">
+                  <span data-i18n="show_calls"></span>
+                  <span class="row-sub" id="calls-sub"></span>
+                </span>
+                <input class="switch" type="checkbox" id="tg-calls">
+              </label>
+              <p class="notice notice-warn" id="calls-error" role="alert" hidden></p>
             </li>
           </ul>
           <h2 data-i18n="group_app"></h2>

@@ -18,6 +18,7 @@ pub struct Tray {
 struct Texts {
     playing: &'static str,
     vibing: &'static str,
+    call: &'static str,
     idle: &'static str,
     unpaired: &'static str,
     pairing: &'static str,
@@ -34,6 +35,7 @@ fn texts(lang: Lang) -> Texts {
         Lang::Ru => Texts {
             playing: "Играет: ",
             vibing: "Вайбкодит: ",
+            call: "В звонке: ",
             idle: "Ничего не запущено",
             unpaired: "Не подключено",
             pairing: "Ждём подтверждения в Telegram",
@@ -47,6 +49,7 @@ fn texts(lang: Lang) -> Texts {
         Lang::En => Texts {
             playing: "Playing: ",
             vibing: "Vibe coding: ",
+            call: "In a call: ",
             idle: "Nothing running",
             unpaired: "Not connected",
             pairing: "Waiting for Telegram",
@@ -66,18 +69,26 @@ fn status_text(t: &Texts, s: &Snapshot) -> String {
         Phase::Pairing => t.pairing.into(),
         Phase::Paired if s.subscription.is_some() => t.subscribe.into(),
         Phase::Paired if s.paused => t.paused.into(),
-        Phase::Paired => match &s.game {
-            Some(g) => {
-                let name: String = g.name.chars().take(40).collect();
-                let mut text = format!("{}{}", if g.ai { t.vibing } else { t.playing }, name);
-                if let Some(a) = &g.also {
-                    let also: String = a.name.chars().take(30).collect();
-                    text += &format!(" · {}{}", t.vibing.to_lowercase(), also);
+        Phase::Paired => {
+            let mut text = String::new();
+            let mut add = |label: &str, value: &str| {
+                if text.is_empty() {
+                    text = format!("{label}{value}");
+                } else {
+                    text += &format!(" · {}{value}", label.to_lowercase());
                 }
-                text
+            };
+            if let Some(g) = &s.game {
+                add(if g.ai { t.vibing } else { t.playing }, &g.name.chars().take(40).collect::<String>());
+                if let Some(a) = &g.also {
+                    add(t.vibing, &a.name.chars().take(30).collect::<String>());
+                }
             }
-            None => t.idle.into(),
-        },
+            if let Some(people) = s.call {
+                add(t.call, &people.to_string());
+            }
+            if text.is_empty() { t.idle.into() } else { text }
+        }
     }
 }
 

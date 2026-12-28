@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::User;
 use crate::catalog::{AiMode, AiPrefs};
+use crate::discord::Tokens;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Config {
@@ -29,6 +30,9 @@ pub struct Config {
     /// `id` главного ИИ-инструмента; `None` — автоматически.
     #[serde(default)]
     pub primary_ai: Option<String>,
+    /// Доступ к локальному Discord, чтобы показывать звонок; пусто — выключено.
+    #[serde(default)]
+    pub discord_tokens: Tokens,
     #[serde(default)]
     pub disable_updates: bool,
     /// Программу перезапустило автообновление: стартовать в трей, без окна.
@@ -112,6 +116,7 @@ mod tests {
             hide_ai: true,
             ai_mode: AiMode::Open,
             primary_ai: Some("ai:cursor".into()),
+            discord_tokens: Tokens::from([("42".into(), "t".into())]),
             disable_updates: true,
             hidden_after_update: false,
         };

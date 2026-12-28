@@ -6,6 +6,7 @@ mod autostart_windows;
 mod catalog;
 mod config;
 mod detect;
+mod discord;
 #[cfg(target_os = "linux")]
 mod linux_tray;
 mod presence;

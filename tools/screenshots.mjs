@@ -16,7 +16,7 @@ const tools = [["t3code", "T3 Code"], ["claude-code", "Claude Code"], ["codex", 
   .map(([id, name]) => ({ id: `ai:${id}`, name }));
 const base = {
   version: "0.3.1", lang, os: "linux", phase: "unpaired", pairing: null, pair_error: null, retry_after: null,
-  user: null, game: null, paused: false, start_minimized: true, show_ai: true, ai_mode: "agents", primary_ai: null, ai_tools: tools, updates_enabled: true, net_error: false, catalog_ready: true, show_in_groups: true,
+  user: null, game: null, call: null, show_calls: false, paused: false, start_minimized: true, show_ai: true, ai_mode: "agents", primary_ai: null, ai_tools: tools, updates_enabled: true, net_error: false, catalog_ready: true, show_in_groups: true,
   subscription: null, tray_available: true,
 };
 const now = () => Math.floor(Date.now() / 1000);
@@ -32,6 +32,8 @@ const scenes = {
   ai: { ...paired, game: t3 },
   source: { ...paired, game: { ...cs2, also: t3 }, click: ["now-source summary"] },
   both: { ...paired, game: { ...cs2, also: t3 } },
+  call: { ...paired, call: 4, show_calls: true },
+  gamecall: { ...paired, game: cs2, call: 4, show_calls: true },
   idle: paired,
   paused: { ...paired, game: cs2, paused: true },
   settings: { ...paired, primary_ai: "ai:claude-code", click: ["btn-settings"] },

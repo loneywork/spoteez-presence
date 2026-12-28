@@ -8,12 +8,13 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 use tokio::time::Instant;
 
 use crate::api::{Api, ApiError, PollResult, User};
 use crate::catalog::{AiMode, AiTool, Platform};
 use crate::config::{Config, ConfigStore};
+use crate::discord::{self, Tokens};
 use crate::presence::{self, Check, Cmd, Playing, PresenceHandle, Subscription};
 use crate::tray;
 
@@ -72,6 +73,10 @@ pub struct Snapshot {
     pub retry_after: Option<u64>,
     pub user: Option<User>,
     pub game: Option<Playing>,
+    /// Людей в звонке Discord.
+    pub call: Option<u32>,
+    /// Доступ к Discord есть: звонки показываются.
+    pub show_calls: bool,
     pub paused: bool,
     pub start_minimized: bool,
     pub show_ai: bool,
@@ -100,6 +105,7 @@ struct Inner {
     pair_task: Option<tauri::async_runtime::JoinHandle<()>>,
     presence: Option<PresenceHandle>,
     game: Option<Playing>,
+    call: Option<u32>,
     net_error: bool,
     catalog_ready: bool,
     ai_tools: Vec<AiTool>,
@@ -114,6 +120,8 @@ pub struct AppState {
     pub lang: Lang,
     pub api: Api,
     pub cache_dir: PathBuf,
+    /// Токены Discord изменились — опросить сейчас.
+    pub discord_changed: Notify,
     device_name: String,
     config: ConfigStore,
     inner: Mutex<Inner>,
@@ -253,6 +261,7 @@ impl AppState {
             lang: Lang::detect(),
             api: Api::new(VERSION, Platform::current().api_name()),
             cache_dir,
+            discord_changed: Notify::new(),
             device_name: device_name(),
             config,
             inner: Mutex::new(Inner {
@@ -296,6 +305,8 @@ impl AppState {
             retry_after: i.retry_after,
             user: i.cfg.user.clone().filter(|_| paired),
             game: i.game.clone().filter(|_| paired),
+            call: i.call.filter(|_| paired),
+            show_calls: !i.cfg.discord_tokens.is_empty(),
             paused: i.cfg.paused,
             start_minimized: !i.cfg.show_window_on_autostart,
             show_ai: !i.cfg.hide_ai,
@@ -331,6 +342,7 @@ impl AppState {
         &self,
         app: &AppHandle,
         game: Option<Playing>,
+        call: Option<u32>,
         net_error: bool,
         catalog_ready: bool,
         subscription: Option<Subscription>,
@@ -338,6 +350,7 @@ impl AppState {
         {
             let mut i = self.lock();
             i.game = game;
+            i.call = call;
             i.net_error = net_error;
             i.catalog_ready = catalog_ready;
             i.subscription = subscription;
@@ -376,11 +389,21 @@ impl AppState {
     }
 
     /// Команды окна, которых нет в `window::handle`.
-    pub async fn ui_command(&self, app: &AppHandle, cmd: &str, _args: &Value) -> Result<Value, String> {
+    pub async fn ui_command(&self, app: &AppHandle, cmd: &str, args: &Value) -> Result<Value, String> {
         match cmd {
             "check_subscription" => serde_json::to_value(self.check_subscription().await).map_err(|e| e.to_string()),
             "open_channel" => {
                 self.open_channel(app);
+                Ok(Value::Null)
+            }
+            "set_show_calls" => {
+                let tokens = if args.get("show").and_then(Value::as_bool).ok_or("missing show")? {
+                    discord::request_access(&self.api).await?
+                } else {
+                    Tokens::new()
+                };
+                self.edit_discord_tokens(|t| *t = tokens);
+                self.publish(app);
                 Ok(Value::Null)
             }
             "quit" => {
@@ -411,7 +434,9 @@ impl AppState {
             }
             i.cfg.token = None;
             i.cfg.user = None;
+            i.cfg.discord_tokens.clear();
             i.game = None;
+            i.call = None;
             i.net_error = false;
             i.show_in_groups = true;
             i.subscription = None;
@@ -489,6 +514,37 @@ impl AppState {
             i.cfg.clone()
         };
         self.save(&cfg);
+        self.publish(app);
+    }
+
+    pub fn discord_tokens(&self) -> Tokens {
+        self.lock().cfg.discord_tokens.clone()
+    }
+
+    fn edit_discord_tokens(&self, edit: impl FnOnce(&mut Tokens)) {
+        let cfg = {
+            let mut i = self.lock();
+            edit(&mut i.cfg.discord_tokens);
+            i.cfg.clone()
+        };
+        self.save(&cfg);
+        self.discord_changed.notify_one();
+    }
+
+    /// Новый токен вместо просроченного, если звонки не выключили, пока он продлевался.
+    pub fn renew_discord_token(&self, account: &str, token: String) {
+        self.edit_discord_tokens(|t| {
+            if let Some(old) = t.get_mut(account) {
+                *old = token;
+            }
+        });
+    }
+
+    /// Доступ отозван в настройках Discord.
+    pub fn forget_discord_account(&self, app: &AppHandle, account: &str) {
+        self.edit_discord_tokens(|t| {
+            t.remove(account);
+        });
         self.publish(app);
     }
 

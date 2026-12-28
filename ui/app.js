@@ -48,6 +48,14 @@ const STRINGS = {
     auto_updates: "Автообновления",
     show_ai: "Показывать ИИ-инструменты",
     show_ai_sub: "В чате будет «вайбкодит в…»",
+    show_calls: "Показывать звонок в Discord",
+    show_calls_sub: "Бот увидит только, сколько в нём людей. Discord спросит доступ для «StreamKit Overlay».",
+    calls_waiting: "Подтвердите доступ в окне Discord",
+    err_calls_not_running: "Discord не запущен. Откройте его и включите ещё раз.",
+    err_calls_rejected: "Доступ отклонён в Discord.",
+    err_calls_failed: "Discord не дал доступ. Попробуйте ещё раз.",
+    call_title: "Звонок в Discord",
+    call_people: { one: "{n} человек", few: "{n} человека", many: "{n} человек", other: "{n} человека" },
     t3_mode: "Когда показывать T3 Code",
     t3_agents: "Работают агенты",
     t3_open: "Открыто окно",
@@ -132,6 +140,14 @@ const STRINGS = {
     auto_updates: "Automatic updates",
     show_ai: "Show AI tools",
     show_ai_sub: "Chats will say “vibe coding in …”",
+    show_calls: "Show Discord calls",
+    show_calls_sub: "The bot only sees how many people are in it. Discord will ask about “StreamKit Overlay”.",
+    calls_waiting: "Allow access in the Discord window",
+    err_calls_not_running: "Discord isn't running. Open it and turn this on again.",
+    err_calls_rejected: "Access was denied in Discord.",
+    err_calls_failed: "Discord didn't give access. Try again.",
+    call_title: "Discord call",
+    call_people: { one: "{n} person", other: "{n} people" },
     t3_mode: "When to show T3 Code",
     t3_agents: "Agents working",
     t3_open: "Window open",
@@ -184,11 +200,17 @@ let gameKey = "";
 let ticker = 0;
 let lang = "";
 let toolsKey = "";
+let askingDiscord = false;
 
 function t(key, vars) {
   let s = S[key] ?? key;
   for (const [k, v] of Object.entries(vars || {})) s = s.replace(`{${k}}`, () => v);
   return s;
+}
+
+function people(n) {
+  const forms = S.call_people;
+  return forms[new Intl.PluralRules(lang).select(n)].replace("{n}", n);
 }
 
 function applyLang(lang) {
@@ -309,7 +331,7 @@ function renderPaired(s) {
 
   const now = $("now");
   const g = s.game;
-  const kind = s.paused ? "paused" : g ? "playing" : s.catalog_ready ? "idle" : "loading";
+  const kind = s.paused ? "paused" : g || s.call ? "playing" : s.catalog_ready ? "idle" : "loading";
   const key = [kind, g, g && g.also].map((x) => (x && x.id ? `${x.id}:${x.started_at}` : x)).join("|");
   if (key !== gameKey) {
     if (gameKey) {
@@ -320,10 +342,11 @@ function renderPaired(s) {
     gameKey = key;
     $("now-source").open = $("also-source").open = false;
     now.dataset.state = kind;
-    setTeez(kind === "loading" ? "teez-think" : kind !== "playing" ? "teez" : g.ai ? "teez-code" : "teez-game");
+    setTeez(kind === "loading" ? "teez-think" : kind !== "playing" || !g ? "teez" : g.ai ? "teez-code" : "teez-game");
     const shown = kind === "playing" ? g : null;
     $("game-art").hidden = !shown;
     setArt($("game-icon"), $("game-letter"), shown);
+    $("main-activity").hidden = kind === "playing" && !g;
     $("now-title").textContent = shown ? g.name : t(kind === "paused" ? "paused_title" : kind === "loading" ? "loading" : "nothing");
     const also = shown && g.also;
     $("also").hidden = !also;
@@ -331,7 +354,9 @@ function renderPaired(s) {
     $("also-title").textContent = also ? also.name : "";
   }
   setSource("now", kind === "playing" ? g : null);
-  setSource("also", kind === "playing" ? g.also : null);
+  setSource("also", kind === "playing" && g ? g.also : null);
+  $("call").hidden = kind !== "playing" || !s.call;
+  if (s.call) $("call-sub").textContent = people(s.call);
   tickPaired();
 
   $("btn-pause").classList.toggle("resume", s.paused);
@@ -341,6 +366,8 @@ function renderPaired(s) {
   $("no-tray").hidden = s.tray_available !== false;
   $("tg-minimized").checked = s.start_minimized;
   $("tg-ai").checked = s.show_ai;
+  if (!askingDiscord) $("tg-calls").checked = s.show_calls;
+  $("calls-sub").textContent = t(askingDiscord ? "calls_waiting" : "show_calls_sub");
   for (const el of document.querySelectorAll("[data-ai-only]")) el.hidden = !s.show_ai;
   for (const r of document.querySelectorAll('input[name="t3-mode"]')) r.checked = r.value === s.ai_mode;
   $("t3-mode-sub").textContent = t(s.ai_mode === "open" ? "t3_open_sub" : "t3_agents_sub");
@@ -494,6 +521,24 @@ function bind() {
   for (const el of document.querySelectorAll("[data-back]")) el.addEventListener("click", goBack);
   $("tg-updates").addEventListener("change", (e) => call("set_updates_enabled", { enabled: e.target.checked }));
   $("tg-ai").addEventListener("change", (e) => call("set_show_ai", { show: e.currentTarget.checked }));
+  $("tg-calls").addEventListener("change", async (e) => {
+    const box = e.currentTarget;
+    const err = $("calls-error");
+    err.hidden = true;
+    box.disabled = true;
+    askingDiscord = box.checked;
+    render(state);
+    try {
+      await call("set_show_calls", { show: box.checked });
+    } catch (code) {
+      err.textContent = t(`err_calls_${["not_running", "rejected"].includes(code) ? code : "failed"}`);
+      err.hidden = false;
+    } finally {
+      askingDiscord = false;
+      box.disabled = false;
+      render(state);
+    }
+  });
   for (const r of document.querySelectorAll('input[name="t3-mode"]'))
     r.addEventListener("change", (e) => call("set_ai_mode", { mode: e.currentTarget.value }));
   $("tg-minimized").addEventListener("change", (e) =>

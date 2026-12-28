@@ -65,6 +65,10 @@ Since 0.2.0, Presence checks GitHub Releases one minute after startup and every 
 * **To api.spoteez.cc**, only after you connect: the game that was found (`id`, `name`, `icon_hash` from
   Discord's catalog) and the time it was started; `null` when nothing runs. While pairing — the computer
   name, the OS and the app version.
+* **Discord calls** (off by default, “Show Discord calls” in Settings): only how many people are in the call you
+  are in — no names, server or channel. The app asks the Discord client on this computer; Discord shows a consent
+  window for “StreamKit Overlay”, its own app for overlays, because it grants this access to other apps only by request.
+  The access token stays in the app config. To revoke it: Discord → Settings → Authorized Apps.
 * **The process list never leaves your computer.** Matching happens locally; the app only reads process
   paths, command lines and start times — it never touches game memory.
 * The game catalog is downloaded from api.spoteez.cc (or, if unavailable, from discord.com) once a day.
@@ -154,6 +158,10 @@ MIT
 
 * **На api.spoteez.cc**, только после подключения: найденная игра (`id`, `name`, `icon_hash` из каталога
   Discord) и время её запуска; `null`, когда ничего не запущено. При привязке — имя компьютера, ОС и версия.
+* **Звонки в Discord** (по умолчанию выключено, «Показывать звонок в Discord» в настройках): только сколько людей в
+  вашем звонке — без имён, сервера и канала. Программа спрашивает клиент Discord на этом компьютере; окно согласия
+  Discord показывает от имени своего приложения «StreamKit Overlay», потому что другим даёт этот доступ только по
+  заявке. Токен лежит в настройках программы. Отозвать: Discord → «Настройки» → «Авторизованные приложения».
 * **Список процессов никуда не отправляется** — сопоставление идёт на компьютере; память игр программа не читает.
 * Каталог игр скачивается раз в сутки с api.spoteez.cc (если недоступен — с discord.com).
 * Иконки игр окно берёт с `cdn.discordapp.com`.
